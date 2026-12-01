@@ -1,5 +1,6 @@
 const express = require('express');
 const { randomUUID } = require('node:crypto');
+const { query, getActiveBrand } = require('../config/db');
 const { requireRole } = require('../middleware/auth');
 const { accountAggregatorLimiter } = require('../middleware/rateLimiter');
 const { request, uatError } = require('../services/crifAccountAggregatorUatService');
@@ -7,6 +8,29 @@ const { buildCrifAnalyticsPayload } = require('../services/crifAnalyticsFallback
 const emailService = require('../services/emailService');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/http');
+
+const initializedUatTenants = new Set();
+async function ensureUatSessionTable() {
+  const brand = getActiveBrand?.();
+  const key = brand?.slug || 'default';
+  if (initializedUatTenants.has(key)) return;
+  await query(`
+    CREATE TABLE IF NOT EXISTS lead_account_aggregator_uat_sessions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      lead_id VARCHAR(120) NOT NULL,
+      tracking_id VARCHAR(120) NOT NULL,
+      reference_id VARCHAR(120) DEFAULT NULL,
+      redirection_url TEXT DEFAULT NULL,
+      customer_email VARCHAR(255) DEFAULT NULL,
+      phone_number VARCHAR(20) DEFAULT NULL,
+      email_sent TINYINT(1) DEFAULT 0,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_aa_uat_lead (lead_id),
+      INDEX idx_aa_uat_tracking (tracking_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+  initializedUatTenants.add(key);
+}
 
 const phoneCooldowns = new Map();
 function checkPhoneCooldown(phoneNumber) {
@@ -285,7 +309,30 @@ const analyticsHandler = asyncHandler(async (req, res) => {
 
 // Friendly aliases:
 router.post('/consents', initiateConsentHandler);
+router.get('/lead-session/:leadId', asyncHandler(async (req, res) => {
+  await ensureUatSessionTable();
+  const leadId = String(req.params.leadId || '').trim();
+  if (!leadId) return success(res, { session: null });
+  const rows = await query(`
+    SELECT
+      lead_id AS leadId,
+      tracking_id AS trackingId,
+      reference_id AS referenceId,
+      redirection_url AS redirectionUrl,
+      customer_email AS customerEmail,
+      phone_number AS phoneNumber,
+      email_sent AS emailSent,
+      created_at AS createdAt
+    FROM lead_account_aggregator_uat_sessions
+    WHERE lead_id = ?
+    ORDER BY id DESC
+    LIMIT 1
+  `, [leadId]);
+  return success(res, { session: rows[0] || null });
+}));
+
 router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
+  await ensureUatSessionTable();
   const rawPhone = String(req.body?.phoneNumber || req.body?.phone || '').replace(/\D/g, '');
   const phoneNumber = rawPhone.slice(-10);
   if (!/^[6-9]\d{9}$/.test(phoneNumber)) {
@@ -293,10 +340,14 @@ router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
   }
   checkPhoneCooldown(phoneNumber);
 
+  const leadId = req.body?.leadId ? String(req.body.leadId).trim() : '';
   const targetEmail = req.body?.email ? String(req.body.email).trim() : '';
   const customerName = req.body?.customerName || 'Customer';
   const templateCode = 'CT003';
-  const trackingId = `AA_CRM_${randomUUID()}`;
+  const requestedTrackingId = typeof req.body?.trackingId === 'string' ? req.body.trackingId.trim() : '';
+  const trackingId = /^[A-Za-z0-9_-]{6,120}$/.test(requestedTrackingId)
+    ? requestedTrackingId
+    : `AA_CRM_${randomUUID()}`;
 
   let redirectionBackUrl;
   try {
@@ -364,8 +415,29 @@ router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
     }
   }
 
+  const finalTrackingId = data.trackingId || trackingId;
+  if (leadId) {
+    try {
+      await query(`
+        INSERT INTO lead_account_aggregator_uat_sessions (
+          lead_id, tracking_id, reference_id, redirection_url, customer_email, phone_number, email_sent
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
+        leadId,
+        finalTrackingId,
+        referenceId || null,
+        redirectionUrl,
+        targetEmail || null,
+        phoneNumber,
+        emailSent ? 1 : 0,
+      ]);
+    } catch (saveErr) {
+      console.error('[New AA Save Session Error]', saveErr.message);
+    }
+  }
+
   return success(res, {
-    trackingId: data.trackingId || trackingId,
+    trackingId: finalTrackingId,
     referenceId,
     redirectionUrl,
     emailSent,

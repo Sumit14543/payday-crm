@@ -1,8 +1,14 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
-import { Building2, Send, RefreshCw, FileText, X, CheckCircle, ShieldAlert } from "lucide-react";
+import { Building2, Send, RefreshCw, FileText, X, CheckCircle, Copy } from "lucide-react";
 import { toast } from "react-toastify";
-import { apiPost } from "../../lib/api";
+import { apiGet, apiPost } from "../../lib/api";
+
+function createTrackingId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `AA_CRM_${crypto.randomUUID()}`;
+  }
+  return `AA_CRM_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
 
 type Props = {
   lead: any;
@@ -46,6 +52,7 @@ export function NewAccountAggregatorCard({
 
   const [newAaEmail, setNewAaEmail] = useState("");
   const [newAaPhone, setNewAaPhone] = useState("");
+  const [trackingId, setTrackingId] = useState(() => createTrackingId());
   const [isNewAaSending, setIsNewAaSending] = useState(false);
   const [newAaResult, setNewAaResult] = useState<{
     trackingId?: string;
@@ -66,11 +73,43 @@ export function NewAccountAggregatorCard({
     }
   }, [lead?.email, lead?.personalEmail, lead?.phone, lead?.mobile]);
 
+  useEffect(() => {
+    if (!lead?.id) return;
+    let cancelled = false;
+    setNewAaResult(null);
+    setStatementData(null);
+    setTrackingId(createTrackingId());
+    apiGet<{ session?: any }>(`/account-aggregator/uat/lead-session/${encodeURIComponent(lead.id)}`)
+      .then((res) => {
+        if (cancelled) return;
+        const session = res?.session;
+        if (session?.trackingId) {
+          setTrackingId(session.trackingId);
+          setNewAaResult({
+            trackingId: session.trackingId,
+            referenceId: session.referenceId || undefined,
+            redirectionUrl: session.redirectionUrl || undefined,
+            emailSent: Boolean(session.emailSent),
+            customerEmail: session.customerEmail || lead?.email || lead?.personalEmail || "",
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lead?.id]);
+
   const handleSendNewAaConsentLink = async () => {
     if (!newAaPhone.trim()) {
       toast.error("Please enter a valid mobile number");
       return;
     }
+    const nextTrackingId =
+      newAaResult?.trackingId && newAaResult.trackingId === trackingId
+        ? createTrackingId()
+        : trackingId.trim() || createTrackingId();
+    setTrackingId(nextTrackingId);
     setIsNewAaSending(true);
     try {
       const payload = {
@@ -78,8 +117,10 @@ export function NewAccountAggregatorCard({
         customerName: lead?.name || "Customer",
         phoneNumber: newAaPhone.trim(),
         email: newAaEmail.trim(),
+        trackingId: nextTrackingId,
       };
       const res = await apiPost<any>("/account-aggregator/uat/lead-consent-and-email", payload);
+      if (res?.trackingId) setTrackingId(res.trackingId);
       setNewAaResult(res);
       setStatementData(null);
       if (res?.emailSent) {
@@ -159,6 +200,32 @@ export function NewAccountAggregatorCard({
                 maxLength={10}
                 className="w-full rounded-md border border-slate-300 bg-slate-50/50 px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:border-indigo-500 focus:outline-none font-mono"
               />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+              Tracking ID
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                readOnly
+                value={newAaResult?.trackingId || trackingId}
+                className="w-full rounded-md border border-slate-300 bg-slate-50/80 px-2.5 py-1.5 text-xs text-slate-900 font-mono focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(newAaResult?.trackingId || trackingId);
+                  toast.success("Tracking ID copied to clipboard!");
+                }}
+                title="Copy Tracking ID"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy
+              </button>
             </div>
           </div>
 
@@ -297,6 +364,7 @@ export function NewAccountAggregatorCard({
                   </h3>
                   <p className="text-xs text-slate-500">
                     CRIF Account Aggregator · {statementData.transactionCount} Transactions Retrieved
+                    {newAaResult?.trackingId ? ` · Tracking ID: ${newAaResult.trackingId}` : ""}
                   </p>
                 </div>
               </div>

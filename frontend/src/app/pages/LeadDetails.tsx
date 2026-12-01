@@ -6961,6 +6961,7 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
             {/* CRIF Account Aggregator Card - Restricted to Credit Manager, Product Admin & Superadmin */}
             {(isCreditManagerRole || isProductAdminRole || isSuperadminRole) && (() => {
               const isAaActive = Boolean(activeAnalytics) || ["COMPLETED", "ACTIVE", "APPROVED", "SUCCESS"].includes(String(aaSession?.status || "").toUpperCase());
+              const aaTrackingId = aaSession?.trackingId || aaAnalytics?.trackingId || "";
 
               return (
                 <div className="rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
@@ -6999,6 +7000,25 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                     </div>
                   ) : (
                     <>
+                      {aaTrackingId && (
+                        <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[11px] font-semibold text-slate-500 block">Customer Tracking ID</span>
+                            <span className="font-mono text-xs font-semibold text-slate-900 break-all">{aaTrackingId}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(aaTrackingId);
+                              toast.success("Tracking ID copied to clipboard");
+                            }}
+                            className="shrink-0 rounded bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-300 cursor-pointer"
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      )}
+
                       {/* Only show Consent Link Generated box if AA is NOT active */}
                       {!isAaActive && aaSession?.redirectionUrl && (
                         <div className="mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 p-3 text-xs">
@@ -7260,6 +7280,9 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                               </h3>
                               <p className="text-xs text-slate-500">
                                 Verified by CRIF Finvu Account Aggregator • {lead.name} ({lead.id})
+                                {aaSession?.trackingId || aaAnalytics?.trackingId
+                                  ? ` • Tracking ID: ${aaSession?.trackingId || aaAnalytics?.trackingId}`
+                                  : ""}
                               </p>
                             </div>
                           </div>

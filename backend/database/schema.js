@@ -1584,6 +1584,22 @@ async function ensureAccountAggregatorTables() {
       INDEX idx_aa_an_tracking (tracking_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  await query(`
+    CREATE TABLE IF NOT EXISTS lead_account_aggregator_uat_sessions (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      lead_id VARCHAR(120) NOT NULL,
+      tracking_id VARCHAR(120) NOT NULL,
+      reference_id VARCHAR(120) DEFAULT NULL,
+      redirection_url TEXT DEFAULT NULL,
+      customer_email VARCHAR(255) DEFAULT NULL,
+      phone_number VARCHAR(20) DEFAULT NULL,
+      email_sent TINYINT(1) DEFAULT 0,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_aa_uat_lead (lead_id),
+      INDEX idx_aa_uat_tracking (tracking_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
 }
 
 module.exports = {
