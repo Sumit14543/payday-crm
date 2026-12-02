@@ -566,6 +566,7 @@ function normalizeWorkbenchQuery(filters = {}) {
     sourceSystem: String(filters.sourceSystem || 'all').trim().toLowerCase() || 'all',
     status,
     tab,
+    telecallerEmail: String(filters.telecallerEmail || '').trim(),
     telecallerUser: String(filters.telecallerUser || '').trim(),
   };
 }
@@ -598,10 +599,10 @@ function leadMatchesTab(lead, tab) {
   return true;
 }
 
-function isLeadAssignedToTelecaller(assignedTo, user = {}) {
-  if (!assignedTo) return false;
-  const assigned = String(assignedTo).trim().toLowerCase();
-  if (['unassigned', 'intake queue', 'none', '', 'null', 'undefined', 'credit manager', 'credit-manager'].includes(assigned) || assigned.includes('shruti')) {
+function isTelecallerIdentityMatch(value, user = {}) {
+  if (!value) return false;
+  const candidate = String(value).trim().toLowerCase();
+  if (['unassigned', 'intake queue', 'intake', 'none', '', 'null', 'undefined', 'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant'].includes(candidate) || candidate.includes('shruti')) {
     return false;
   }
 
@@ -609,17 +610,38 @@ function isLeadAssignedToTelecaller(assignedTo, user = {}) {
   const userEmail = String(user.email || user.telecallerEmail || '').trim().toLowerCase();
   const userEmailPrefix = userEmail.includes('@') ? userEmail.split('@')[0].trim() : '';
 
-  if (userName && (assigned === userName || userName.includes(assigned) || assigned.includes(userName))) {
+  if (userName) {
+    const userTokens = userName.split(/\s+/).filter(Boolean);
+    const candidateTokens = candidate.split(/\s+/).filter(Boolean);
+    if (
+      candidate === userName ||
+      (candidate.length >= 2 && userTokens.includes(candidate)) ||
+      (userName.length >= 2 && candidateTokens.includes(userName))
+    ) {
+      return true;
+    }
+  }
+  if (userEmail && candidate === userEmail) {
     return true;
   }
-  if (userEmail && (assigned === userEmail || userEmail.includes(assigned))) {
-    return true;
-  }
-  if (userEmailPrefix && (assigned === userEmailPrefix || userEmailPrefix.includes(assigned) || assigned.includes(userEmailPrefix))) {
+  if (userEmailPrefix && (candidate === userEmailPrefix || (candidate.length >= 3 && userEmailPrefix.startsWith(candidate)))) {
     return true;
   }
 
   return false;
+}
+
+function isLeadAssignedToTelecaller(assignedTo, user = {}) {
+  return isTelecallerIdentityMatch(assignedTo, user);
+}
+
+function isLeadProceededByTelecaller(lead = {}, user = {}) {
+  if (!lead) return false;
+  return [
+    lead.leadProceededBy,
+    lead.latestHandoffProceededBy,
+    lead.latestHandoffSubmittedBy,
+  ].some((value) => isTelecallerIdentityMatch(value, user));
 }
 
 function leadMatchesFilters(lead, filters, { includeTab = true } = {}) {
@@ -631,10 +653,12 @@ function leadMatchesFilters(lead, filters, { includeTab = true } = {}) {
     const isSupportUser = String(filters.telecallerUser || '').toLowerCase().includes('support') ||
                           String(filters.telecallerEmail || '').toLowerCase().includes('support');
     if (!isSupportUser) {
-      const isAssignedToMe = isLeadAssignedToTelecaller(assigned, { name: filters.telecallerUser, email: filters.telecallerEmail });
+      const telecallerIdentity = { name: filters.telecallerUser, email: filters.telecallerEmail };
+      const isAssignedToMe = isLeadAssignedToTelecaller(assigned, telecallerIdentity);
+      const isProceededByMe = !isAssignedToMe && isLeadProceededByTelecaller(lead, telecallerIdentity);
 
       const matchesFilterDropdown = filters.assignedTo === 'all' || assigned === filters.assignedTo;
-      matchesAssigned = isAssignedToMe && matchesFilterDropdown;
+      matchesAssigned = (isAssignedToMe || isProceededByMe) && matchesFilterDropdown;
     } else if (filters.assignedTo && filters.assignedTo !== 'all') {
       matchesAssigned = assigned === filters.assignedTo;
     }
@@ -2205,12 +2229,24 @@ async function createCreditHandoff(lead, payload = {}) {
     proceededBy,
   ]);
 
-  // Automatic Status Transition to Send to Credit Manager (preserve telecaller assignment):
+  // Automatic Status Transition to Send to Credit Manager (preserve or backfill telecaller assignment):
+  const isGenericProceededBy = ['unassigned', 'intake queue', 'intake', 'none', '', 'null', 'undefined', 'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant'].includes(proceededBy.toLowerCase()) || proceededBy.toLowerCase().includes('shruti');
   await query(`
     UPDATE loan_applications
-    SET status = 'send_to_credit', lead_proceeded_by = ?, updated_at = CURRENT_TIMESTAMP
+    SET status = 'send_to_credit',
+        lead_proceeded_by = ?,
+        assigned_to = CASE
+          WHEN ? <> '' AND (
+            assigned_to IS NULL
+            OR TRIM(assigned_to) = ''
+            OR LOWER(TRIM(assigned_to)) IN ('unassigned', 'intake queue', 'intake', 'none', 'null', 'undefined', 'credit manager', 'credit-manager')
+            OR LOWER(TRIM(assigned_to)) LIKE '%shruti%'
+          ) THEN ?
+          ELSE assigned_to
+        END,
+        updated_at = CURRENT_TIMESTAMP
     WHERE (id = ? OR application_id = ?) AND status NOT IN ('disbursed', 'closed')
-  `, [proceededBy, leadId, applicationId]);
+  `, [proceededBy, isGenericProceededBy ? '' : proceededBy, isGenericProceededBy ? '' : proceededBy, leadId, applicationId]);
 
   const rows = await query('SELECT * FROM lead_credit_handoffs WHERE id = ? LIMIT 1', [result.insertId]);
   invalidateWorkbenchCache();

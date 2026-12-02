@@ -1755,11 +1755,14 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
     if (!isTelecallerRole || isSupportUser) return false;
     if (!lead.assignedTo) return false;
     const assigned = lead.assignedTo.trim().toLowerCase();
-    if (["unassigned", "intake queue", "none", "", "null", "undefined", "credit manager", "credit-manager"].includes(assigned) || assigned.includes("shruti")) {
+    if (["unassigned", "intake queue", "none", "", "null", "undefined", "credit manager", "credit-manager", "accountant"].includes(assigned) || assigned.includes("shruti")) {
+      return false;
+    }
+    if (isLeadAssignedToTelecaller(lead.leadProceededBy, user)) {
       return false;
     }
     return !isLeadAssignedToTelecaller(lead.assignedTo, user);
-  }, [isTelecallerRole, isSupportUser, isLeadAssignedToTelecaller, lead.assignedTo, user]);
+  }, [isTelecallerRole, isSupportUser, isLeadAssignedToTelecaller, lead.assignedTo, lead.leadProceededBy, user]);
 
   const otherTelecallerWarning = useMemo(() => {
     const assignedName = lead.assignedTo && !["unassigned", "intake queue", "none", "", "null", "undefined"].includes(lead.assignedTo.trim().toLowerCase())

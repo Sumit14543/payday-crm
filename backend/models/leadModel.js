@@ -33,6 +33,14 @@ const STATUS_TO_DB = {
 const PRIORITIES = new Set(['Low', 'Medium', 'High', 'Urgent']);
 const SOURCE_SYSTEMS = new Set(['waqtfinance', 'waqtmoney', 'geetpay', 'loaninwallet', 'salarywaves']);
 
+function isGenericAssignee(value) {
+  const lower = clean(value).toLowerCase();
+  return !lower || [
+    'unassigned', 'intake queue', 'intake', 'none', 'null', 'undefined',
+    'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant',
+  ].includes(lower) || lower.includes('shruti');
+}
+
 function sourceDisplaySql(sourceSystemExpression = 'source_system', sourceExpression = 'source', loanTypeExpression = 'loan_type') {
   return `COALESCE(NULLIF(TRIM(${sourceExpression}), ''), NULLIF(TRIM(${sourceSystemExpression}), ''), CONCAT('Manual - ', ${loanTypeExpression}))`;
 }
@@ -336,15 +344,31 @@ async function findAll(filters = {}) {
     const isSupportUser = userName.includes('support') || userEmail.includes('support');
 
     if (!isSupportUser) {
-      clauses.push(`(
-        LOWER(COALESCE(assigned_to, '')) = ? OR
-        LOWER(COALESCE(assigned_to, '')) = ? OR
-        LOWER(COALESCE(assigned_to, '')) = ? OR
-        (? <> '' AND LOWER(COALESCE(assigned_to, '')) LIKE CONCAT('%', ?, '%')) OR
-        (? <> '' AND ? LIKE CONCAT('%', LOWER(COALESCE(assigned_to, '')), '%'))
-      ) AND LOWER(COALESCE(assigned_to, '')) NOT IN ('unassigned', 'intake queue', '', 'none', 'null')`);
+      const matchColumn = (columnSql, excludedSql) => `(
+        (
+          LOWER(COALESCE(${columnSql}, '')) = ? OR
+          LOWER(COALESCE(${columnSql}, '')) = ? OR
+          LOWER(COALESCE(${columnSql}, '')) = ? OR
+          (? <> '' AND LOWER(COALESCE(${columnSql}, '')) LIKE CONCAT('%', ?, '%')) OR
+          (? <> '' AND ? LIKE CONCAT('%', LOWER(COALESCE(${columnSql}, '')), '%'))
+        ) AND LOWER(COALESCE(${columnSql}, '')) NOT IN (${excludedSql})
+      )`;
+      const identityParams = [userName, userEmail, userPrefix, userName, userName, userPrefix, userPrefix];
 
-      params.push(userName, userEmail, userPrefix, userName, userName, userPrefix, userPrefix);
+      clauses.push(`(
+        ${matchColumn('assigned_to', "'unassigned', 'intake queue', '', 'none', 'null', 'credit manager', 'credit-manager', 'accountant'")}
+        OR ${matchColumn('lead_proceeded_by', "'unassigned', 'intake queue', '', 'none', 'null', 'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant'")}
+        OR EXISTS (
+          SELECT 1 FROM lead_credit_handoffs lch
+          WHERE (
+            lch.lead_id = CAST(loan_applications.id AS CHAR)
+            OR (loan_applications.application_id <> '' AND lch.application_id = loan_applications.application_id)
+          )
+          AND ${matchColumn("NULLIF(TRIM(COALESCE(NULLIF(lch.proceeded_by, ''), lch.submitted_by, '')), '')", "'unassigned', 'intake queue', '', 'none', 'null', 'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant'")}
+        )
+      )`);
+
+      params.push(...identityParams, ...identityParams, ...identityParams);
     }
   }
 
@@ -1336,13 +1360,25 @@ async function updateOperations(id, payload = {}) {
   if (payload.assignedTo !== undefined) {
     const rawAssigned = clean(payload.assignedTo);
     const assignedLower = rawAssigned.toLowerCase();
+    const proceededName = clean(payload.leadProceededBy || payload.proceededBy);
+    const willBackfillFromProceeded = !isGenericAssignee(proceededName) && isGenericAssignee(lead.assignedTo);
     if (assignedLower === 'credit manager' || assignedLower.includes('shruti') || assignedLower === 'credit-manager') {
-      // Preserve existing telecaller assignment (Kajal/Nandini) and transition status to send_to_credit
+      // Preserve existing telecaller assignment (Bharti/Kajal/Nandini) and transition status to send_to_credit
+      if (willBackfillFromProceeded) {
+        updates.push('assigned_to = ?');
+        params.push(proceededName);
+      }
       if (payload.status === undefined) {
         updates.push('status = ?');
         params.push('send_to_credit');
         updates.push('is_active_application = ?');
         params.push(1);
+      }
+    } else if (assignedLower === 'accountant' && (!isGenericAssignee(lead.assignedTo) || willBackfillFromProceeded)) {
+      // Preserve existing telecaller assignment after credit approval / accounting handoff / disbursal
+      if (willBackfillFromProceeded) {
+        updates.push('assigned_to = ?');
+        params.push(proceededName);
       }
     } else {
       updates.push('assigned_to = ?');
