@@ -65,9 +65,41 @@ test('telecallerModel.makeLoanId preserves WAQTMN860 without adding LN prefix', 
   assert.equal(telecallerModel.makeLoanId({ id: 'APP-1' }, 'GEETPAY001'), 'LNGEETPAY001');
 });
 
-test('reviewCreditDecision generates sequential WAQTMN860 on backend when sending WaqtMoney sanction', async () => {
+test('credit-decision pre-handler + reviewCreditDecision generates sequential WAQTMN860 on backend when sending WaqtMoney sanction', async () => {
   let createdSanctionPayload = null;
   const generatedNumber = 'WAQTMN860';
+  const mockLead = {
+    id: 'WAQT-MN-PD-007056',
+    rawId: '7056',
+    name: 'DEEPAK',
+    email: 'deepak@example.com',
+    phone: '9310435737',
+    sourceSystem: 'waqtmoney',
+    bankName: 'HDFC Bank',
+    accountNumber: '1234567890',
+    ifscCode: 'HDFC0000123',
+  };
+
+  const sanctionCtl = load('backend/controllers/sanctionController.js', {
+    fs: { existsSync: () => false },
+    multer: Object.assign(() => ({ single: () => (_req, _res, next) => next() }), { diskStorage: () => ({}) }),
+    '../config/uploads': { ensureUploadDir: () => '/tmp', resolveUploadPath: () => '', uploadPath: () => '/tmp', syncUploadedFile: async () => {} },
+    '../config/db': { query: async () => [] },
+    '../models/activityModel': { createForLead: async () => {} },
+    '../models/auditModel': { create: async () => {} },
+    '../models/camSheetModel': {},
+    '../models/loanAgreementModel': {},
+    '../models/sanctionModel': {
+      isWaqtMoneyBrand: () => true,
+      nextWaqtAgreementNumber: async () => generatedNumber,
+    },
+    '../models/leadModel': { findById: async () => mockLead },
+    '../models/leadStatusModel': {},
+    '../services/authkeyWhatsAppService': {},
+    '../services/emailService': {},
+    '../services/sanctionLetterService': {},
+    '../utils/http': http,
+  });
 
   const controller = load('backend/controllers/telecallerController.js', {
     '../config/env': { config: { esign: { provider: 'digio' } } },
@@ -78,8 +110,6 @@ test('reviewCreditDecision generates sequential WAQTMN860 on backend when sendin
     '../models/esignModel': { createForLead: async () => null },
     '../models/loanAgreementModel': {},
     '../models/sanctionModel': {
-      isWaqtMoneyBrand: () => true,
-      nextWaqtAgreementNumber: async () => generatedNumber,
       findByAgreementNumber: async () => null,
       findReusableFailedByAgreementNumber: async () => null,
       createForLead: async (_lead, payload) => {
@@ -106,17 +136,7 @@ test('reviewCreditDecision generates sequential WAQTMN860 on backend when sendin
       }),
     },
     '../models/leadModel': {
-      findById: async () => ({
-        id: 'WAQT-MN-PD-007056',
-        rawId: '7056',
-        name: 'DEEPAK',
-        email: 'deepak@example.com',
-        phone: '9310435737',
-        sourceSystem: 'waqtmoney',
-        bankName: 'HDFC Bank',
-        accountNumber: '1234567890',
-        ifscCode: 'HDFC0000123',
-      }),
+      findById: async () => mockLead,
       updateContactInfo: async () => {},
       updateOperations: async (_id, _data) => ({ id: 'WAQT-MN-PD-007056', status: 'Qualified' }),
     },
@@ -133,9 +153,9 @@ test('reviewCreditDecision generates sequential WAQTMN860 on backend when sendin
     '../utils/http': http,
   });
 
-  const res = response();
-  await controller.reviewCreditDecision({
+  const req = {
     params: { id: 'WAQT-MN-PD-007056' },
+    authorizedLead: mockLead,
     user: { name: 'Credit Manager', role: 'credit-manager' },
     tenant: { slug: 'waqtfinance' },
     body: {
@@ -157,7 +177,14 @@ test('reviewCreditDecision generates sequential WAQTMN860 on backend when sendin
         ifscCode: 'HDFC0000123',
       },
     },
-  }, res);
+  };
+  const res = response();
+  let nextCalled = false;
+  await sanctionCtl.prepareCreditDecisionSanctionNumber(req, res, () => { nextCalled = true; });
+  assert.equal(nextCalled, true);
+  assert.equal(req.body.sanction.agreementNumber, 'WAQTMN860');
+
+  await controller.reviewCreditDecision(req, res);
 
   assert.equal(res.statusCode, 200);
   assert.equal(createdSanctionPayload.agreementNumber, 'WAQTMN860');

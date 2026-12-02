@@ -439,8 +439,6 @@ async function validateCreditApprovalPayload(lead, body = {}) {
   const existingSanction = await sanctionModel.findByAgreementNumber(sanction.agreementNumber);
   const reusableFailedSanction = existingSanction &&
     existingSanction.emailStatus === 'failed' &&
-    existingSanction.status !== 'rejected' &&
-    !['rejected', 'rejected_by_credit_manager'].includes(existingSanction.customerDecision || '') &&
     (existingSanction.leadId === (lead.rawId || '') || existingSanction.applicationId === (lead.id || ''));
   assertPublicError(!existingSanction || reusableFailedSanction, 'Loan agreement number already exists. Use a new agreement number for this sanction.');
 
@@ -530,15 +528,7 @@ async function reviewCreditDecision(req, res) {
     ? normalizeCreditApprovalPayload(req.body || {})
     : (req.body || {});
 
-  if (decision === 'approved') {
-    if (sanctionModel.isWaqtMoneyBrand(lead)) {
-      requestBody.sanction = {
-        ...(requestBody.sanction || {}),
-        agreementNumber: await sanctionModel.nextWaqtAgreementNumber(lead),
-      };
-    }
-    await validateCreditApprovalPayload(lead, requestBody);
-  }
+  if (decision === 'approved') await validateCreditApprovalPayload(lead, requestBody);
   if (decision === 'rejected' && !String(req.body.notes || '').trim()) {
     const error = new Error('Reject reason is required.');
     error.statusCode = 400;

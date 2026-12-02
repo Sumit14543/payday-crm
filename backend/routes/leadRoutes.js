@@ -74,7 +74,12 @@ router.get('/:id/loan-agreement/latest', requireRole(['credit-manager', 'account
 router.post('/:id/loan-agreement/send-esign', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(loanAgreementController.sendLoanAgreementForEsign));
 router.post('/:id/loan-agreement/refresh-status', requireRole(['credit-manager', 'accountant', 'product-admin', 'superadmin']), asyncHandler(loanAgreementController.refreshLoanAgreementStatus));
 router.get('/:id/loan-agreement/signed-pdf', requireRole(['credit-manager', 'accountant', 'product-admin', 'superadmin']), asyncHandler(loanAgreementController.downloadSignedLoanAgreement));
-router.post('/:id/credit-decision', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(telecallerController.reviewCreditDecision));
+router.post(
+  '/:id/credit-decision',
+  requireRole(['credit-manager', 'product-admin', 'superadmin']),
+  asyncHandler(sanctionController.prepareCreditDecisionSanctionNumber),
+  asyncHandler(telecallerController.reviewCreditDecision),
+);
 router.post('/:id/accounting-payment', requireRole(['accountant', 'product-admin', 'superadmin']), asyncHandler(transactional(telecallerController.createAccountingPayment)));
 router.post('/:id/repayment-link', requireRole(['accountant', 'product-admin', 'superadmin']), asyncHandler(paymentLinkController.createLeadRepaymentLink));
 router.post('/:id/accounting-handoff', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(telecallerController.sendLeadToAccounting));
