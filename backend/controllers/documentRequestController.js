@@ -1,7 +1,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const { validateFiles, removeFiles } = require('../utils/uploadContent');
+const { validateFiles } = require('../utils/uploadContent');
 const asyncHandler = require('../utils/asyncHandler');
 const activityModel = require('../models/activityModel');
 const auditModel = require('../models/auditModel');
@@ -291,7 +291,6 @@ function isCancelled(requests) {
 
 async function buildPublicPayload(requests) {
   if (isExpired(requests) || isCompleted(requests) || isCancelled(requests)) {
-    await removeFiles(Array.isArray(req.files) ? req.files : []);
     return { expired: true, completed: isCompleted(requests), status: isCompleted(requests) ? 'uploaded' : 'expired', requests: [] };
   }
   const firstRequest = requests[0];
