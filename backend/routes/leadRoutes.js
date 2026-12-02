@@ -58,6 +58,7 @@ router.post('/:id/cam-sheet', requireRole(['credit-manager', 'product-admin', 's
 router.get('/:id/esign-requests/latest', requireRole(['credit-manager', 'accountant', 'product-admin', 'superadmin']), asyncHandler(esignController.getLatestLeadEsign));
 router.post('/:id/esign-requests', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(esignController.createLeadEsign));
 router.get('/:id/sanction/latest', requireRole(['telecaller', 'credit-manager', 'accountant', 'product-admin', 'superadmin']), asyncHandler(sanctionController.getLatestLeadSanction));
+router.get('/:id/sanction/next-number', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(sanctionController.getNextSanctionNumber));
 router.get('/:id/sanction/pdf', requireRole(['telecaller', 'credit-manager', 'accountant', 'product-admin', 'superadmin']), asyncHandler(sanctionController.downloadLeadSanctionPdf));
 router.post('/:id/sanction/revise', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(sanctionController.reviseLeadSanction));
 router.post('/:id/sanction/resend', requireRole(['credit-manager', 'product-admin', 'superadmin']), asyncHandler(sanctionController.resendLeadSanction));

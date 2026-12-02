@@ -1,6 +1,27 @@
 const crypto = require('crypto');
-const { query, withTransaction } = require('../config/db');
+const { query, withTransaction, getActiveBrand } = require('../config/db');
 const { databaseDateOnly } = require('../utils/sanctionDates');
+
+const WAQT_SEQUENCE_START = 860;
+const WAQT_PREFIX = 'WAQTMN';
+const WAQT_BRAND_SOURCES = new Set(['waqtmoney', 'waqtfinance', 'website']);
+const NON_WAQT_SOURCES = new Set(['geetpay', 'loaninwallet', 'salarywaves']);
+
+function isWaqtMoneyBrand(lead = {}) {
+  const source = String(lead.sourceSystem || lead.source || '').trim().toLowerCase();
+  if (NON_WAQT_SOURCES.has(source)) return false;
+  if (WAQT_BRAND_SOURCES.has(source)) return true;
+  const activeBrand = typeof getActiveBrand === 'function' ? getActiveBrand() : null;
+  const slug = String(activeBrand?.slug || '').trim().toLowerCase();
+  return !slug || WAQT_BRAND_SOURCES.has(slug);
+}
+
+function extractWaqtSequenceNumber(value) {
+  const match = String(value || '').trim().match(/^WAQTMN(\d+)(?:R\d+)?$/i);
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) ? parsed : 0;
+}
 
 function toNumber(value, fallback = 0) {
   const numeric = Number(value);
@@ -125,9 +146,9 @@ function stripRevisionSuffix(agreementNumber) {
 }
 
 async function nextRevisionInfo(lead, agreementNumber) {
-  let baseAgreementNumber = stripRevisionSuffix(agreementNumber);
-  if (!baseAgreementNumber.toUpperCase().startsWith('LN')) {
-    baseAgreementNumber = `LN${baseAgreementNumber.toUpperCase()}`;
+  let baseAgreementNumber = stripRevisionSuffix(agreementNumber).toUpperCase();
+  if (!baseAgreementNumber.startsWith('LN') && !baseAgreementNumber.startsWith('WAQTMN')) {
+    baseAgreementNumber = `LN${baseAgreementNumber}`;
   }
   const rows = await query(`
     SELECT COALESCE(MAX(revision_number), 0) + 1 AS next_revision
@@ -144,6 +165,42 @@ async function nextRevisionInfo(lead, agreementNumber) {
   };
 }
 
+async function findReusableFailedWaqtSanction(lead) {
+  const rows = await query(`
+    SELECT *
+    FROM lead_sanctions
+    WHERE (lead_id = ? OR application_id = ?)
+      AND email_status = 'failed'
+      AND COALESCE(status, '') <> 'rejected'
+      AND COALESCE(customer_decision, '') NOT IN ('rejected', 'rejected_by_credit_manager')
+      AND agreement_number REGEXP '^WAQTMN[0-9]+$'
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `, leadKeys(lead));
+
+  return mapSanction(rows[0]);
+}
+
+async function nextWaqtAgreementNumber(lead) {
+  if (lead) {
+    const reusable = await findReusableFailedWaqtSanction(lead);
+    if (reusable?.agreementNumber) return reusable.agreementNumber;
+  }
+
+  const [sanctionRows, loanRows] = await Promise.all([
+    query(`SELECT agreement_number AS code FROM lead_sanctions WHERE agreement_number REGEXP '^WAQTMN[0-9]+(R[0-9]+)?$'`),
+    query(`SELECT id AS code FROM loans WHERE id REGEXP '^WAQTMN[0-9]+(R[0-9]+)?$'`).catch(() => []),
+  ]);
+
+  let maxSeq = WAQT_SEQUENCE_START - 1;
+  for (const row of [...(sanctionRows || []), ...(loanRows || [])]) {
+    const num = extractWaqtSequenceNumber(row.code);
+    if (num > maxSeq) maxSeq = num;
+  }
+
+  return `${WAQT_PREFIX}${maxSeq + 1}`;
+}
+
 async function findReusableFailedByAgreementNumber(lead, agreementNumber) {
   const rows = await query(`
     SELECT *
@@ -151,6 +208,8 @@ async function findReusableFailedByAgreementNumber(lead, agreementNumber) {
     WHERE agreement_number = ?
       AND (lead_id = ? OR application_id = ?)
       AND email_status = 'failed'
+      AND COALESCE(status, '') <> 'rejected'
+      AND COALESCE(customer_decision, '') NOT IN ('rejected', 'rejected_by_credit_manager')
     ORDER BY created_at DESC, id DESC
     LIMIT 1
   `, [agreementNumber, lead.rawId || '', lead.id || '']);
@@ -468,6 +527,8 @@ module.exports = {
   mapSanction,
   markCreditManagerRejected,
   markSupersededForLead,
+  isWaqtMoneyBrand,
+  nextWaqtAgreementNumber,
   nextRevisionInfo,
   resetCustomerDecision,
   updateAcceptanceProof,

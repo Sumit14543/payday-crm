@@ -63,6 +63,18 @@ async function getLatestLeadSanction(req, res) {
   return success(res, sanction);
 }
 
+async function getNextSanctionNumber(req, res) {
+  const lead = await getLeadOr404(res, req.params.id);
+  if (!lead) return null;
+
+  if (!sanctionModel.isWaqtMoneyBrand(lead)) {
+    return success(res, { agreementNumber: '', sequential: false });
+  }
+
+  const agreementNumber = await sanctionModel.nextWaqtAgreementNumber(lead);
+  return success(res, { agreementNumber, sequential: true });
+}
+
 async function downloadLeadSanctionPdf(req, res) {
   const lead = await getLeadOr404(res, req.params.id);
   if (!lead) return null;
@@ -666,6 +678,7 @@ module.exports = {
   markSanctionAcceptedByStaff,
   downloadLeadSanctionPdf,
   getLatestLeadSanction,
+  getNextSanctionNumber,
   handleCustomerSanctionDecision,
   rejectPostSanction,
   reviseLeadSanction,

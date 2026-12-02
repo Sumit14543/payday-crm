@@ -3908,19 +3908,27 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
     const sourceSystem = String(lead.sourceSystem || '').trim().toLowerCase();
     const activeTenantSlug = getTenantSlug();
     const matchedSlug = sourceSystem || activeTenantSlug;
-    
-    let agreementPrefix = 'LNWQTMN';
-    if (matchedSlug === 'geetpay') {
-      agreementPrefix = 'LNGEETPAY';
-    } else if (matchedSlug === 'loaninwallet') {
-      agreementPrefix = 'LNWLT';
-    } else if (matchedSlug === 'salarywaves') {
-      agreementPrefix = 'LNSLWV';
-    }
+    const isNonWaqtSource = ['geetpay', 'loaninwallet', 'salarywaves'].includes(matchedSlug);
 
-    // Ensure standardized Loan ID format across entire CRM (starts with LN, no trailing dashes)
-    const rawAgr = latestSanction?.agreementNumber || `${agreementPrefix}${agreementSeed}`;
-    const standardAgr = (rawAgr.toUpperCase().startsWith('LN') ? rawAgr.toUpperCase() : `LN${rawAgr.toUpperCase()}`).replace(/-R(\d+)$/i, 'R$1');
+    const isReusableFailedSanction = latestSanction?.emailStatus === 'failed' &&
+      latestSanction?.status !== 'rejected' &&
+      !['rejected', 'rejected_by_credit_manager'].includes(latestSanction?.customerDecision || '');
+
+    let standardAgr = '';
+    if (latestSanction?.agreementNumber && (isNonWaqtSource || !canCompleteCreditDecision || isReusableFailedSanction)) {
+      const rawAgr = latestSanction.agreementNumber.trim().toUpperCase().replace(/-R(\d+)$/i, 'R$1');
+      standardAgr = (rawAgr.startsWith('LN') || rawAgr.startsWith('WAQTMN')) ? rawAgr : `LN${rawAgr}`;
+    } else if (!isNonWaqtSource) {
+      standardAgr = 'WAQTMN860';
+    } else {
+      let agreementPrefix = 'LNGEETPAY';
+      if (matchedSlug === 'loaninwallet') {
+        agreementPrefix = 'LNWLT';
+      } else if (matchedSlug === 'salarywaves') {
+        agreementPrefix = 'LNSLWV';
+      }
+      standardAgr = `${agreementPrefix}${agreementSeed}`;
+    }
 
     return {
       agreementDate,
@@ -3975,6 +3983,20 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
     if (canCompleteCreditDecision) setSanctionRevisionReason("");
     setCamFeedback("");
     setShowSanctionModal(true);
+
+    const sourceSystem = String(lead?.sourceSystem || '').trim().toLowerCase();
+    const matchedSlug = sourceSystem || getTenantSlug();
+    const isWaqtSource = !['geetpay', 'loaninwallet', 'salarywaves'].includes(matchedSlug);
+    if (leadId && isWaqtSource && canCompleteCreditDecision) {
+      apiGet<{ agreementNumber?: string }>(`/leads/${encodeURIComponent(leadId)}/sanction/next-number`)
+        .then((res) => {
+          const nextNum = String(res?.agreementNumber || '').trim();
+          if (nextNum) {
+            setSanctionForm((form) => ({ ...form, agreementNumber: nextNum }));
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const buildSanctionPayload = () => {
@@ -8497,7 +8519,12 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                 </div>
               )}
               <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <SanctionInput label="Loan Agreement Number" value={sanctionForm.agreementNumber} onChange={(value) => setSanctionForm((form) => ({ ...form, agreementNumber: value }))} />
+                <SanctionInput
+                  label="Loan Agreement Number"
+                  value={sanctionForm.agreementNumber}
+                  readOnly={Boolean(canCompleteCreditDecision && !['geetpay', 'loaninwallet', 'salarywaves'].includes(String(lead?.sourceSystem || '').trim().toLowerCase() || getTenantSlug()))}
+                  onChange={(value) => setSanctionForm((form) => ({ ...form, agreementNumber: value }))}
+                />
                 <SanctionInput label="Agreement Date" type="date" value={sanctionForm.agreementDate} onChange={(value) => updateSanctionForm({ agreementDate: value, disbursementDate: value, dueDate: addDaysToDate(value, Number(sanctionForm.tenureDays || 30)) })} />
                 <SanctionInput label="Borrower" value={lead.name || ""} readOnly onChange={() => undefined} />
                 <SanctionInput label="Borrower Email" value={sanctionForm.borrowerEmail} onChange={(value) => setSanctionForm((form) => ({ ...form, borrowerEmail: value }))} />

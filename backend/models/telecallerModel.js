@@ -1284,7 +1284,7 @@ function mapCreditApplication(row) {
 function makeLoanId(lead, agreementNumber = '') {
   const source = agreementNumber || lead?.id || lead?.rawId || Date.now();
   const compact = String(source).replace(/[^a-z0-9]/gi, '').toUpperCase();
-  if (compact.startsWith('LN')) return compact.slice(0, 32);
+  if (compact.startsWith('LN') || compact.startsWith('WAQTMN')) return compact.slice(0, 32);
   return `LN${compact}`.slice(0, 32);
 }
 
@@ -2576,6 +2576,7 @@ module.exports = {
   createAccountingPayment,
   createCreditHandoff,
   activateLoanForDisbursement,
+  makeLoanId,
   findPaymentByTransactionId,
   findLatestCreditHandoff,
   getWorkspace,
