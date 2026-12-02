@@ -1340,6 +1340,9 @@ async function migrate() {
   await ensureIndex('loan_applications', 'idx_loan_applications_mobile', 'INDEX idx_loan_applications_mobile (mobile)');
   await ensureIndex('loan_applications', 'idx_loan_applications_email', 'INDEX idx_loan_applications_email (email)');
   await ensureIndex('loan_applications', 'idx_loan_applications_pan', 'INDEX idx_loan_applications_pan (pan_number)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_aadhaar_number', 'INDEX idx_loan_applications_aadhaar_number (aadhaar_number)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_aadhaar_unique_id', 'INDEX idx_loan_applications_aadhaar_unique_id (aadhaar_unique_id)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_source_app', 'INDEX idx_loan_applications_source_app (source_application_id)');
   await ensureIndex('loans', 'idx_loans_status', 'INDEX idx_loans_status (status)');
   await ensureIndex('loans', 'idx_loans_due_date', 'INDEX idx_loans_due_date (due_date)');
   await ensureIndex('loans', 'idx_loans_status_due_date', 'INDEX idx_loans_status_due_date (status, due_date ASC)');

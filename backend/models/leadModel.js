@@ -804,12 +804,12 @@ async function create(payload) {
   await query(`
     INSERT INTO loan_applications (
       application_id, loan_type, full_name, mobile, email, dob, pan_number, uan_number,
-      aadhaar_number, aadhaar_unique_id, employment_status, monthly_income, city, pincode, loan_amount,
+      aadhaar_number, aadhaar_unique_id, aadhaar_verified, aadhaar_masked, employment_status, monthly_income, city, pincode, loan_amount,
       loan_purpose, company_name, designation, office_email, office_address,
       reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
       reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code,
       priority, assigned_to, status, is_active_application
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `, [
     applicationId,
     payload.loanType || 'payday',
@@ -820,7 +820,9 @@ async function create(payload) {
     clean(payload.panNumber || payload.pan || ''),
     clean(payload.uanNumber || ''),
     clean(payload.aadhaarNumber || payload.aadhaar || ''),
-    clean(payload.aadhaarUniqueId || payload.aadhaarUid || ''),
+    clean(payload.aadhaarUniqueId || payload.aadhaar_unique_id || payload.aadhaarUid || ''),
+    payload.aadhaarVerified ? 1 : 0,
+    clean(payload.aadhaarMasked || payload.aadhaar_masked || ''),
     payload.employmentStatus || 'salaried',
     Number(payload.monthlyIncome || 0),
     clean(payload.city || ''),
@@ -867,11 +869,11 @@ function activeLookupClauses(payload = {}) {
     params.push(lookup.phone);
   }
   if (lookup.email) {
-    clauses.push('LOWER(email) = ?');
+    clauses.push('email = ?');
     params.push(lookup.email);
   }
   if (lookup.pan) {
-    clauses.push('UPPER(pan_number) = ?');
+    clauses.push('pan_number = ?');
     params.push(lookup.pan);
   }
   if (lookup.aadhaar) {
@@ -892,10 +894,10 @@ async function findActiveApplication(payload = {}) {
   }
 
   const rows = await query(`
-    SELECT application_id AS applicationId
+    SELECT id, application_id AS applicationId, status, COALESCE(source_status, '') AS sourceStatus
     FROM loan_applications
     WHERE (${clauses.join(' OR ')})
-      AND COALESCE(is_active_application, 1) = 1
+      AND is_active_application = 1
       AND LOWER(status) NOT IN ('rejected', 'closed', 'cancelled', 'deleted', 'trash')
       AND LOWER(COALESCE(source_status, '')) NOT IN ('rejected', 'closed', 'cancelled', 'deleted', 'trash')
     ORDER BY updated_at DESC, id DESC
@@ -903,7 +905,12 @@ async function findActiveApplication(payload = {}) {
   `, params);
 
   if (!rows.length) return null;
-  return findById(rows[0].applicationId);
+  return {
+    id: rows[0].applicationId,
+    rawId: String(rows[0].id),
+    status: rows[0].status,
+    sourceStatus: rows[0].sourceStatus,
+  };
 }
 
 async function checkActiveLoanOrApplication(payload = {}) {
@@ -914,10 +921,14 @@ async function checkActiveLoanOrApplication(payload = {}) {
   if (email) lookupPayload.email = email;
   if (pan) lookupPayload.pan = pan;
   if (payload.panNumber) lookupPayload.panNumber = payload.panNumber;
+  if (payload.aadhaar) lookupPayload.aadhaar = payload.aadhaar;
+  if (payload.aadhaarNumber) lookupPayload.aadhaarNumber = payload.aadhaarNumber;
+  if (payload.aadhaarUniqueId) lookupPayload.aadhaarUniqueId = payload.aadhaarUniqueId;
+  if (payload.aadhaarUid) lookupPayload.aadhaarUid = payload.aadhaarUid;
 
   const { clauses, params } = activeLookupClauses(lookupPayload);
   if (!clauses.length) {
-    const error = new Error('Provide phone, email, or pan to check active application.');
+    const error = new Error('Provide phone, email, pan, or aadhaar to check active application.');
     error.statusCode = 400;
     error.publicMessage = error.message;
     throw error;
@@ -1119,6 +1130,8 @@ async function upsertFromSource(payload = {}) {
     clean(payload.uanNumber || ''),
     clean(payload.aadhaarNumber || ''),
     clean(payload.aadhaarUniqueId || payload.aadhaar_uid || payload.aadhaarUid || ''),
+    payload.aadhaarVerified ? 1 : 0,
+    clean(payload.aadhaarMasked || payload.aadhaar_masked || ''),
     payload.employmentStatus || 'salaried',
     Number(payload.monthlyIncome || 0),
     clean(payload.city || ''),
@@ -1159,14 +1172,14 @@ async function upsertFromSource(payload = {}) {
   await query(`
     INSERT INTO loan_applications (
       application_id, loan_type, full_name, mobile, email, dob, pan_number, uan_number,
-      aadhaar_number, aadhaar_unique_id, employment_status, monthly_income, city, pincode, loan_amount,
+      aadhaar_number, aadhaar_unique_id, aadhaar_verified, aadhaar_masked, employment_status, monthly_income, city, pincode, loan_amount,
       loan_purpose, company_name, designation, office_email, office_address,
       reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
       reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code, salary_slip_current,
       salary_slip_previous, salary_slip_old, company_id_card, selfie_image, video_kyc,
       source, source_system, source_lead_id, source_application_id, source_status, source_payload, ingested_at,
       assigned_to, status, is_active_application
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 'draft', ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 'draft', ?)
     ON DUPLICATE KEY UPDATE
       assigned_to = COALESCE(NULLIF(assigned_to, ''), VALUES(assigned_to)),
       loan_type = VALUES(loan_type),
@@ -1177,7 +1190,9 @@ async function upsertFromSource(payload = {}) {
       pan_number = VALUES(pan_number),
       uan_number = VALUES(uan_number),
       aadhaar_number = VALUES(aadhaar_number),
-      aadhaar_unique_id = VALUES(aadhaar_unique_id),
+      aadhaar_unique_id = COALESCE(NULLIF(VALUES(aadhaar_unique_id), ''), aadhaar_unique_id),
+      aadhaar_verified = GREATEST(COALESCE(aadhaar_verified, 0), VALUES(aadhaar_verified)),
+      aadhaar_masked = COALESCE(NULLIF(VALUES(aadhaar_masked), ''), aadhaar_masked),
       employment_status = VALUES(employment_status),
       monthly_income = VALUES(monthly_income),
       city = VALUES(city),

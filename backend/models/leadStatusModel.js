@@ -323,11 +323,13 @@ async function findPublicTracking(applicationId, phone) {
   };
 }
 
-async function findSourceTracking({ sourceSystem, sourceLeadId, sourceApplicationId, mobile, pan }) {
+async function findSourceTracking({ sourceSystem, sourceLeadId, sourceApplicationId, mobile, pan, aadhaar }) {
   const clauses = [];
   const params = [];
   const normalizedMobile = last10(mobile);
-  const normalizedPan = String(pan || '').trim().toUpperCase();
+  const normalizedPan = String(pan || '').replace(/\s+/g, '').trim().toUpperCase();
+  const rawAadhaar = String(aadhaar || '').trim();
+  const compactAadhaar = rawAadhaar.replace(/\s+/g, '');
 
   const waqtFamily = new Set(['waqtmoney', 'waqtfinance', 'website']);
   const isWaqtFamily = waqtFamily.has(sourceSystem);
@@ -342,22 +344,45 @@ async function findSourceTracking({ sourceSystem, sourceLeadId, sourceApplicatio
     clauses.push('(source_lead_id = ? OR source_lead_id LIKE ?)');
     params.push(sourceLeadId, `${sourceLeadId}-R%`);
   } else if (sourceApplicationId) {
-    clauses.push('(source_application_id = ? OR application_id = ? OR CAST(id AS CHAR) = ?)');
-    params.push(sourceApplicationId, sourceApplicationId, sourceApplicationId);
+    if (/^\d+$/.test(sourceApplicationId)) {
+      clauses.push('(source_application_id = ? OR application_id = ? OR id = ?)');
+      params.push(sourceApplicationId, sourceApplicationId, Number(sourceApplicationId));
+    } else {
+      clauses.push('(source_application_id = ? OR application_id = ?)');
+      params.push(sourceApplicationId, sourceApplicationId);
+    }
   } else if (normalizedPan) {
-    clauses.push(`(
-      REPLACE(UPPER(TRIM(pan_number)), " ", "") = ?
-      OR pan_number = ?
-      OR EXISTS (
-        SELECT 1 FROM loan_applications la_pan
-        WHERE (la_pan.mobile = loan_applications.mobile OR la_pan.pan_number = loan_applications.pan_number)
-          AND (REPLACE(UPPER(TRIM(la_pan.pan_number)), " ", "") = ? OR la_pan.pan_number = ?)
-      )
-    )`);
-    params.push(normalizedPan, normalizedPan, normalizedPan, normalizedPan);
+    const panMatches = await query(
+      'SELECT DISTINCT mobile FROM loan_applications WHERE pan_number = ? AND mobile <> "" LIMIT 10',
+      [normalizedPan],
+    );
+    const mobiles = (panMatches || []).map((row) => String(row.mobile || '').trim()).filter(Boolean);
+    if (mobiles.length) {
+      const mobilePlaceholders = mobiles.map(() => '?').join(', ');
+      clauses.push(`(pan_number = ? OR mobile IN (${mobilePlaceholders}))`);
+      params.push(normalizedPan, ...mobiles);
+    } else {
+      clauses.push('pan_number = ?');
+      params.push(normalizedPan);
+    }
+  } else if (rawAadhaar) {
+    const aadhaarValues = Array.from(new Set([rawAadhaar, compactAadhaar].filter(Boolean)));
+    const placeholders = aadhaarValues.map(() => '?').join(', ');
+    clauses.push(`(aadhaar_number IN (${placeholders}) OR aadhaar_unique_id IN (${placeholders}))`);
+    params.push(...aadhaarValues, ...aadhaarValues);
   } else if (normalizedMobile) {
-    clauses.push("(RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), 10) = ? OR RIGHT(mobile, 10) = ?)");
-    params.push(normalizedMobile, normalizedMobile);
+    const mobileCandidates = [normalizedMobile, `91${normalizedMobile}`, `+91${normalizedMobile}`];
+    const exactRows = await query(
+      'SELECT id FROM loan_applications WHERE mobile IN (?, ?, ?) LIMIT 1',
+      mobileCandidates,
+    );
+    if (exactRows && exactRows.length) {
+      clauses.push('mobile IN (?, ?, ?)');
+      params.push(...mobileCandidates);
+    } else {
+      clauses.push("(RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), 10) = ? OR RIGHT(mobile, 10) = ?)");
+      params.push(normalizedMobile, normalizedMobile);
+    }
   } else {
     return null;
   }

@@ -1,4 +1,5 @@
 const { moneyInput } = require('../utils/financialInput');
+const aadhaarReportModel = require('../models/aadhaarReportModel');
 const activityModel = require('../models/activityModel');
 const fs = require('fs');
 const integrationLogModel = require('../models/integrationLogModel');
@@ -56,6 +57,29 @@ function websiteCreatePayload(body = {}, integration = {}) {
   };
 }
 
+async function saveIncomingAadhaarReport(lead, requestPayload) {
+  if (!lead || !requestPayload || typeof requestPayload !== 'object') return null;
+  const hasAadhaarInput = Boolean(
+    requestPayload.aadhaarData ||
+    requestPayload.aadhaarImage ||
+    requestPayload.aadhaar_image ||
+    requestPayload.aadhaarXml ||
+    requestPayload.aadhaar_xml ||
+    requestPayload.aadhaarUniqueId ||
+    requestPayload.aadhaar_unique_id ||
+    requestPayload.aadhaarUid ||
+    (requestPayload.aadhaarVerified && (requestPayload.aadhaarMasked || requestPayload.aadhaar_masked || requestPayload.address)),
+  );
+  if (!hasAadhaarInput) return null;
+
+  try {
+    return await aadhaarReportModel.saveFromPayload(lead, requestPayload);
+  } catch (error) {
+    console.warn('[Integration Aadhaar Save]', error.message);
+    return null;
+  }
+}
+
 async function createWebsiteLead(req, res) {
   const requestPayload = req.body || {};
   const activeApplication = await leadModel.findActiveApplication(requestPayload);
@@ -72,6 +96,7 @@ async function createWebsiteLead(req, res) {
     : { created: true, lead: await leadModel.create(payload) };
 
   const { lead } = result;
+  await saveIncomingAadhaarReport(lead, requestPayload);
   return success(res, {
     action: result.created ? 'created' : 'updated',
     applicationId: lead.id,
@@ -106,6 +131,7 @@ async function ingestLead(req, res) {
   }
 
   const { lead } = result;
+  await saveIncomingAadhaarReport(lead, requestPayload);
 
   if (result.created) {
     await activityModel.createForLead(lead, {
@@ -175,6 +201,7 @@ async function getSourceLeadStatus(req, res) {
   const sourceApplicationId = String(req.query.sourceApplicationId || '').trim();
   const mobile = String(req.query.mobile || req.query.phone || '').trim();
   const pan = String(req.query.pan || req.query.panNumber || '').trim().toUpperCase();
+  const aadhaar = String(req.query.aadhaar || req.query.aadhaarNumber || req.query.aadhaarUniqueId || '').trim();
 
   if (!sourceSystem) {
     const error = new Error('Missing required field(s): sourceSystem');
@@ -183,8 +210,8 @@ async function getSourceLeadStatus(req, res) {
     throw error;
   }
 
-  if (!sourceLeadId && !sourceApplicationId && !mobile && !pan) {
-    const error = new Error('Missing required field(s): sourceLeadId, sourceApplicationId, mobile, or pan');
+  if (!sourceLeadId && !sourceApplicationId && !mobile && !pan && !aadhaar) {
+    const error = new Error('Missing required field(s): sourceLeadId, sourceApplicationId, mobile, pan, or aadhaar');
     error.statusCode = 400;
     error.publicMessage = error.message;
     throw error;
@@ -196,6 +223,7 @@ async function getSourceLeadStatus(req, res) {
     sourceSystem,
     mobile,
     pan,
+    aadhaar,
   });
   if (!tracking) return notFound(res, 'Source lead tracking record not found.');
 

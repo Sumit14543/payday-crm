@@ -115,7 +115,7 @@ async function saveReport(lead, report) {
         dob = COALESCE(NULLIF(?, ''), dob),
         gender = COALESCE(NULLIF(?, ''), gender),
         mobile = COALESCE(NULLIF(?, ''), mobile),
-        aadhaar_masked = ?,
+        aadhaar_masked = COALESCE(NULLIF(?, ''), aadhaar_masked),
         address = COALESCE(NULLIF(?, ''), address),
         raw_response = COALESCE(?, raw_response)
       WHERE id = ?
@@ -159,8 +159,72 @@ async function saveReport(lead, report) {
   return mapReport(rows[0], lead);
 }
 
+function parseAadhaarData(value) {
+  if (!value) return null;
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value === 'string') return parseJson(value);
+  return null;
+}
+
+async function saveFromPayload(lead, payload = {}) {
+  if (!lead || !payload || typeof payload !== 'object') return null;
+
+  const aadhaarData = parseAadhaarData(payload.aadhaarData);
+  const aadhaarImage = payload.aadhaarImage || payload.aadhaar_image || '';
+  const aadhaarXml = payload.aadhaarXml || payload.aadhaar_xml || '';
+  const aadhaarPdf = payload.aadhaarPdf || payload.aadhaar_pdf || '';
+  const uniqueId = String(
+    payload.aadhaarUniqueId || payload.aadhaar_unique_id || payload.aadhaarUid || lead.aadhaarUniqueId || '',
+  ).trim();
+  const masked = String(
+    payload.aadhaarMasked || payload.aadhaar_masked || lead.aadhaarMasked || '',
+  ).trim();
+  const hasDetailFields = Boolean(
+    aadhaarData ||
+    aadhaarImage ||
+    aadhaarXml ||
+    aadhaarPdf ||
+    (payload.aadhaarVerified && (masked || payload.address || payload.fatherName || payload.gender)),
+  );
+
+  if (!hasDetailFields && !uniqueId) return null;
+
+  const rawPayload = hasDetailFields
+    ? {
+        ...(aadhaarData || {}),
+        ...(uniqueId ? { aadhaarUniqueId: uniqueId } : {}),
+        ...(masked ? { aadhaarMasked: masked } : {}),
+        ...(aadhaarImage ? { aadhaarImage } : {}),
+        ...(aadhaarXml ? { aadhaarXml } : {}),
+        ...(aadhaarPdf ? { aadhaarPdf } : {}),
+        ...(payload.fatherName ? { fatherName: payload.fatherName } : {}),
+        ...(payload.gender ? { gender: payload.gender } : {}),
+        ...(payload.address ? { address: payload.address } : {}),
+        ...(payload.dob || payload.dateOfBirth ? { dob: payload.dob || payload.dateOfBirth } : {}),
+        ...(payload.name || payload.fullName ? { fullName: payload.name || payload.fullName } : {}),
+        ...(payload.phone || payload.mobile ? { mobile: payload.phone || payload.mobile } : {}),
+        ...(payload.aadhaarVerified !== undefined ? { aadhaarVerified: Boolean(payload.aadhaarVerified) } : {}),
+      }
+    : null;
+
+  const normalized = rawPayload ? normalizeAadhaarResponse(rawPayload) : {};
+
+  return saveReport(lead, {
+    ...normalized,
+    uniqueId,
+    aadhaarMasked: normalized.aadhaarMasked || masked,
+    fullName: normalized.fullName || payload.name || lead.name || '',
+    dob: normalized.dob || payload.dob || payload.dateOfBirth || '',
+    gender: normalized.gender || payload.gender || '',
+    mobile: normalized.mobile || payload.phone || payload.mobile || lead.phone || '',
+    address: normalized.address || (typeof payload.address === 'string' ? payload.address : '') || '',
+    rawResponse: rawPayload || undefined,
+  });
+}
+
 module.exports = {
   findLatestByLead,
   isCompleteReport,
+  saveFromPayload,
   saveReport,
 };
