@@ -307,7 +307,7 @@ test('the entire revenue screen has one active filter and no separate fixed-peri
   assert.match(h.card('Total income'), /236/);
 });
 
-test('prior-period realized rows preserve loanPrincipal and bookedFees for display without inflating period cards', () => {
+test('prior-period realized rows preserve loanPrincipal and bookedFees for display without inflating period cards', async () => {
   const result = select({ timeframe: 'custom', from: '2026-11-12', to: '2026-11-12' });
   const oldRow = result.rows.find(row => row.id === 'LN-OLD');
   assert.equal(oldRow.principal, 0);
@@ -317,4 +317,14 @@ test('prior-period realized rows preserve loanPrincipal and bookedFees for displ
   assert.equal(oldRow.disbursedDate, '2026-10-01');
   assert.equal(result.totals.principal, 2000);
   assert.equal(result.totals.fees, 236);
+
+  const h = panelFixture();
+  await h.flush();
+  await h.tab('Custom');
+  await h.input('Revenue from date', '2026-11-12');
+  await h.input('Revenue to date', '2026-11-12');
+  await h.input('Filter revenue status', 'realized');
+  const tbodyText = JSON.stringify(h.find(n => n.type === 'tbody'));
+  assert.ok(!tbodyText.includes('Prior period'), 'Should not show Prior period text');
+  assert.ok(tbodyText.includes('1,000') && tbodyText.includes('118') && tbodyText.includes('318'), 'Row should show full loan principal, PF and ROI+PF total');
 });

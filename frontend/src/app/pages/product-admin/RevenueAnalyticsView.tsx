@@ -175,32 +175,19 @@ export function RevenueAnalyticsView(props: Props) {
                   {!loading && !loadError && hasFilters && <button type="button" className="revenue-button revenue-no-print" onClick={props.onClearFilters}>Clear filters</button>}
                 </td></tr>
               ) : props.displayedRows.map(item => {
-                const showPriorPrincipal = item.principal === 0 && (item.loanPrincipal || 0) > 0;
-                const showPriorFees = item.fees === 0 && (item.bookedFees || 0) > 0;
+                const displayPrincipal = item.principal > 0 ? item.principal : (item.loanPrincipal || 0);
+                const displayFees = item.fees > 0 ? item.fees : (item.bookedFees || 0);
+                const displayTotalIncome = Math.round(((item.roi || 0) + displayFees + Number.EPSILON) * 100) / 100;
                 return (
                   <tr key={item.id}>
                     <td className="revenue-borrower">
                       <div>{item.customer}</div>
                       <span>{item.agreementId}{item.disbursedDate ? ` · ${formatShortDate(item.disbursedDate)}` : ""}</span>
                     </td>
-                    <td className="revenue-number">
-                      {showPriorPrincipal ? (
-                        <>
-                          <span className="revenue-prior-val">{formatCurrency(item.loanPrincipal)}</span>
-                          <span className="revenue-prior-tag">Prior period</span>
-                        </>
-                      ) : formatCurrency(item.principal)}
-                    </td>
+                    <td className="revenue-number">{formatCurrency(displayPrincipal)}</td>
                     <td className={`revenue-number ${item.roi === 0 ? "revenue-zero" : "revenue-roi"}`}>{formatCurrency(item.roi)}</td>
-                    <td className={`revenue-number ${item.fees === 0 ? "revenue-zero" : "revenue-fee"}`}>
-                      {showPriorFees ? (
-                        <>
-                          <span className="revenue-prior-val">{formatCurrency(item.bookedFees)}</span>
-                          <span className="revenue-prior-tag">Prior period</span>
-                        </>
-                      ) : formatCurrency(item.fees)}
-                    </td>
-                    <td className="revenue-number revenue-income">{formatCurrency(item.totalIncome)}</td>
+                    <td className={`revenue-number ${displayFees === 0 ? "revenue-zero" : "revenue-fee"}`}>{formatCurrency(displayFees)}</td>
+                    <td className="revenue-number revenue-income">{formatCurrency(displayTotalIncome)}</td>
                     <td className="revenue-status-column">
                       <span className={`revenue-status revenue-status--${item.status}`}>
                         <span aria-hidden="true" />
