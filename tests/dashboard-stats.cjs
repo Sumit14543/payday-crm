@@ -123,4 +123,8 @@ test('dashboardModel.getStats returns live monthly trend, state volume, inflow s
   assert.equal(followUp.pct, 0);
   assert.equal(approved.count, 28);
   assert.equal(approved.pct, 100);
+
+  // Must never query non-existent payment_date column on loan_repayments
+  const joinedSql = queries.map((q) => q.sql).join('\n');
+  assert.ok(!joinedSql.includes('payment_date'), 'loan_repayments has no payment_date column');
 });

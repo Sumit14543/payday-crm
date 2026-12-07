@@ -140,11 +140,11 @@ async function getStats() {
     `).catch(() => [{ totalCrmUsers: 0, activeTelecallers: 0, onlineTelecallers: 0, todayLogins: 0 }]),
     query(`
       SELECT
-        COALESCE(SUM(CASE WHEN DATE(COALESCE(received_at, payment_date, created_at)) = CURDATE() THEN amount ELSE 0 END), 0) AS todayCollected,
-        COALESCE(SUM(CASE WHEN MONTH(COALESCE(received_at, payment_date, created_at)) = ? AND YEAR(COALESCE(received_at, payment_date, created_at)) = ? THEN amount ELSE 0 END), 0) AS thisMonthCollected,
+        COALESCE(SUM(CASE WHEN DATE(COALESCE(received_at, created_at)) = CURDATE() THEN amount ELSE 0 END), 0) AS todayCollected,
+        COALESCE(SUM(CASE WHEN MONTH(COALESCE(received_at, created_at)) = ? AND YEAR(COALESCE(received_at, created_at)) = ? THEN amount ELSE 0 END), 0) AS thisMonthCollected,
         COALESCE(SUM(amount), 0) AS allTimeCollected,
-        COALESCE(SUM(CASE WHEN DATE(COALESCE(received_at, payment_date, created_at)) = CURDATE() THEN GREATEST(0, amount - 0) ELSE 0 END), 0) AS todayRoi,
-        COALESCE(SUM(CASE WHEN MONTH(COALESCE(received_at, payment_date, created_at)) = ? AND YEAR(COALESCE(received_at, payment_date, created_at)) = ? THEN GREATEST(0, amount - 0) ELSE 0 END), 0) AS monthlyRoi,
+        COALESCE(SUM(CASE WHEN DATE(COALESCE(received_at, created_at)) = CURDATE() THEN GREATEST(0, amount - 0) ELSE 0 END), 0) AS todayRoi,
+        COALESCE(SUM(CASE WHEN MONTH(COALESCE(received_at, created_at)) = ? AND YEAR(COALESCE(received_at, created_at)) = ? THEN GREATEST(0, amount - 0) ELSE 0 END), 0) AS monthlyRoi,
         COALESCE(SUM(amount), 0) AS totalRoi
       FROM loan_repayments
       WHERE LOWER(TRIM(status)) IN ('received', 'success', 'paid', 'settled', 'completed', 'approved')
@@ -172,11 +172,11 @@ async function getStats() {
     `, [windowStart]).catch(() => []),
     query(`
       SELECT
-        DATE_FORMAT(COALESCE(received_at, payment_date, created_at), '%Y-%m') AS ym,
+        DATE_FORMAT(COALESCE(received_at, created_at), '%Y-%m') AS ym,
         COALESCE(SUM(amount), 0) AS collected
       FROM loan_repayments
       WHERE LOWER(TRIM(status)) IN ('received', 'success', 'paid', 'settled', 'completed', 'approved')
-        AND COALESCE(received_at, payment_date, created_at) >= ?
+        AND COALESCE(received_at, created_at) >= ?
       GROUP BY ym
     `, [windowStart]).catch(() => []),
     query(`
