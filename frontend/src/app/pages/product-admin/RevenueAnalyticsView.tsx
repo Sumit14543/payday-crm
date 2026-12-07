@@ -38,6 +38,12 @@ const timeframes = [
   { value: "custom", label: "Custom" },
 ] as const;
 const formatCurrency = (value: number) => `₹${value.toLocaleString("en-IN")}`;
+const formatShortDate = (dateStr?: string) => {
+  if (!dateStr) return "";
+  const parsed = new Date(`${dateStr}T00:00:00+05:30`);
+  if (Number.isNaN(parsed.getTime())) return dateStr;
+  return parsed.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "2-digit", timeZone: "Asia/Kolkata" });
+};
 
 export function RevenueAnalyticsView(props: Props) {
   const { ledger, loading, loadError, timeframe, status, search, page, totalPages } = props;
@@ -168,21 +174,42 @@ export function RevenueAnalyticsView(props: Props) {
                   {!loading && !loadError && <span>Try a different date range, status or borrower name.</span>}
                   {!loading && !loadError && hasFilters && <button type="button" className="revenue-button revenue-no-print" onClick={props.onClearFilters}>Clear filters</button>}
                 </td></tr>
-              ) : props.displayedRows.map(item => (
-                <tr key={item.id}>
-                  <td className="revenue-borrower"><div>{item.customer}</div><span>{item.agreementId}</span></td>
-                  <td className="revenue-number">{formatCurrency(item.principal)}</td>
-                  <td className={`revenue-number ${item.roi === 0 ? "revenue-zero" : "revenue-roi"}`}>{formatCurrency(item.roi)}</td>
-                  <td className={`revenue-number ${item.fees === 0 ? "revenue-zero" : "revenue-fee"}`}>{formatCurrency(item.fees)}</td>
-                  <td className="revenue-number revenue-income">{formatCurrency(item.totalIncome)}</td>
-                  <td className="revenue-status-column">
-                    <span className={`revenue-status revenue-status--${item.status}`}>
-                      <span aria-hidden="true" />
-                      {{ realized: "Realized", partial: "Partial", pending: "Pending" }[item.status]}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              ) : props.displayedRows.map(item => {
+                const showPriorPrincipal = item.principal === 0 && (item.loanPrincipal || 0) > 0;
+                const showPriorFees = item.fees === 0 && (item.bookedFees || 0) > 0;
+                return (
+                  <tr key={item.id}>
+                    <td className="revenue-borrower">
+                      <div>{item.customer}</div>
+                      <span>{item.agreementId}{item.disbursedDate ? ` · ${formatShortDate(item.disbursedDate)}` : ""}</span>
+                    </td>
+                    <td className="revenue-number">
+                      {showPriorPrincipal ? (
+                        <>
+                          <span className="revenue-prior-val">{formatCurrency(item.loanPrincipal)}</span>
+                          <span className="revenue-prior-tag">Prior period</span>
+                        </>
+                      ) : formatCurrency(item.principal)}
+                    </td>
+                    <td className={`revenue-number ${item.roi === 0 ? "revenue-zero" : "revenue-roi"}`}>{formatCurrency(item.roi)}</td>
+                    <td className={`revenue-number ${item.fees === 0 ? "revenue-zero" : "revenue-fee"}`}>
+                      {showPriorFees ? (
+                        <>
+                          <span className="revenue-prior-val">{formatCurrency(item.bookedFees)}</span>
+                          <span className="revenue-prior-tag">Prior period</span>
+                        </>
+                      ) : formatCurrency(item.fees)}
+                    </td>
+                    <td className="revenue-number revenue-income">{formatCurrency(item.totalIncome)}</td>
+                    <td className="revenue-status-column">
+                      <span className={`revenue-status revenue-status--${item.status}`}>
+                        <span aria-hidden="true" />
+                        {{ realized: "Realized", partial: "Partial", pending: "Pending" }[item.status]}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -119,6 +119,8 @@
 .revenue-borrower div { font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 .revenue-borrower > span { display: block; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--revenue-muted); font-size: 12px; margin-top: 2px; }
 .revenue-zero { color: var(--revenue-muted); }
+.revenue-prior-val { color: var(--revenue-muted); }
+.revenue-prior-tag { display: block; font-size: 10px; line-height: 1.2; color: var(--revenue-muted); font-weight: 500; }
 .revenue-roi { color: var(--revenue-green); }
 .revenue-fee { color: var(--revenue-amber); }
 .revenue-income { color: var(--revenue-violet); font-weight: 600; }

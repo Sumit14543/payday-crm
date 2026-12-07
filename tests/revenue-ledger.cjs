@@ -306,3 +306,15 @@ test('the entire revenue screen has one active filter and no separate fixed-peri
   assert.match(activeLabel(), /Custom: 2026-11-12 to 2026-11-12 \/ pending \/ Search: new borrower/);
   assert.match(h.card('Total income'), /236/);
 });
+
+test('prior-period realized rows preserve loanPrincipal and bookedFees for display without inflating period cards', () => {
+  const result = select({ timeframe: 'custom', from: '2026-11-12', to: '2026-11-12' });
+  const oldRow = result.rows.find(row => row.id === 'LN-OLD');
+  assert.equal(oldRow.principal, 0);
+  assert.equal(oldRow.fees, 0);
+  assert.equal(oldRow.loanPrincipal, 1000);
+  assert.equal(oldRow.bookedFees, 118);
+  assert.equal(oldRow.disbursedDate, '2026-10-01');
+  assert.equal(result.totals.principal, 2000);
+  assert.equal(result.totals.fees, 236);
+});

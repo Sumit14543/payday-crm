@@ -44,9 +44,12 @@ export type RevenueLedgerRow = {
   id: string;
   customer: string;
   agreementId: string;
+  disbursedDate: string;
   principal: number;
+  loanPrincipal: number;
   roi: number;
   fees: number;
+  bookedFees: number;
   totalIncome: number;
   status: "realized" | "partial" | "pending";
 };
@@ -107,7 +110,8 @@ export function createRevenueLedger(loans: RevenueLoan[], filters: RevenueFilter
     if (filters.status && filters.status !== "all" && status !== filters.status) continue;
 
     const principal = numeric(loan.principal);
-    const disbursedInRange = inRange(getRevenueDate(loan.disbursedDate || loan.disbursedAt || loan.startDate || loan.createdAt));
+    const disbursedDate = getRevenueDate(loan.disbursedDate || loan.disbursedAt || loan.startDate || loan.createdAt);
+    const disbursedInRange = inRange(disbursedDate);
     const repayments = (loan.repayments || []).filter(payment => !payment.status || eligibleStatuses.has(payment.status.trim().toLowerCase()))
       .map((payment, index) => ({ payment, index, date: payment.receivedAt || payment.received_at || payment.date }))
       .sort((a, b) => paymentTimestamp(a.date) - paymentTimestamp(b.date) || a.index - b.index);
@@ -131,9 +135,21 @@ export function createRevenueLedger(loans: RevenueLoan[], filters: RevenueFilter
       else undatedRoi += lifetimeRoi;
     }
     if (invalidRange || (filters.timeframe !== "all" && !disbursedInRange && !repaymentInRange)) continue;
-    const fees = disbursedInRange ? numeric(loan.processingFee ?? loan.processing ?? loan.totalAdminFee) : 0;
-    rows.push({ id: loan.id || agreementId, customer, agreementId, principal: disbursedInRange ? principal : 0,
-      roi: money(roi), fees: money(fees), totalIncome: money(roi + fees), status });
+    const rawBookedFees = numeric(loan.processingFee ?? loan.processing ?? loan.totalAdminFee);
+    const fees = disbursedInRange ? rawBookedFees : 0;
+    rows.push({
+      id: loan.id || agreementId,
+      customer,
+      agreementId,
+      disbursedDate,
+      principal: disbursedInRange ? principal : 0,
+      loanPrincipal: money(principal),
+      roi: money(roi),
+      fees: money(fees),
+      bookedFees: money(rawBookedFees),
+      totalIncome: money(roi + fees),
+      status,
+    });
   }
 
   const totals = rows.reduce((sum, row) => ({
