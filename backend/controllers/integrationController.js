@@ -196,11 +196,25 @@ async function ingestLead(req, res) {
 }
 
 async function getSourceLeadStatus(req, res) {
-  const sourceSystem = String(req.query.sourceSystem || req.integration?.sourceSystem || '').trim().toLowerCase();
+  const querySourceSystem = String(req.query.sourceSystem || '').trim().toLowerCase();
+  const integrationSourceSystem = String(req.integration?.sourceSystem || '').trim().toLowerCase();
+  if (integrationSourceSystem && querySourceSystem && integrationSourceSystem !== querySourceSystem) {
+    const isGeetPayWaqt = integrationSourceSystem === 'geetpay' &&
+      (querySourceSystem === 'waqtfinance' || querySourceSystem === 'waqtmoney');
+    if (!isGeetPayWaqt) {
+      const error = new Error('Integration API key is not allowed for this source system.');
+      error.statusCode = 403;
+      error.publicMessage = error.message;
+      throw error;
+    }
+  }
+
+  const sourceSystem = querySourceSystem || integrationSourceSystem;
   const sourceLeadId = String(req.query.sourceLeadId || '').trim();
   const sourceApplicationId = String(req.query.sourceApplicationId || '').trim();
-  const mobile = String(req.query.mobile || req.query.phone || '').trim();
-  const pan = String(req.query.pan || req.query.panNumber || '').trim().toUpperCase();
+  const loanId = String(req.query.loanId || '').trim();
+  const mobile = String(req.query.mobile || req.query.phone || '').replace(/\D/g, '').slice(-10);
+  const pan = String(req.query.pan || req.query.panNumber || '').replace(/\s+/g, '').trim().toUpperCase();
   const aadhaar = String(req.query.aadhaar || req.query.aadhaarNumber || req.query.aadhaarUniqueId || '').trim();
 
   if (!sourceSystem) {
@@ -210,8 +224,8 @@ async function getSourceLeadStatus(req, res) {
     throw error;
   }
 
-  if (!sourceLeadId && !sourceApplicationId && !mobile && !pan && !aadhaar) {
-    const error = new Error('Missing required field(s): sourceLeadId, sourceApplicationId, mobile, pan, or aadhaar');
+  if (!sourceLeadId && !sourceApplicationId && !loanId && !mobile && !pan && !aadhaar) {
+    const error = new Error('Missing required field(s): sourceLeadId, sourceApplicationId, loanId, mobile, pan, or aadhaar');
     error.statusCode = 400;
     error.publicMessage = error.message;
     throw error;
@@ -220,6 +234,7 @@ async function getSourceLeadStatus(req, res) {
   const tracking = await leadStatusModel.findSourceTracking({
     sourceApplicationId,
     sourceLeadId,
+    loanId,
     sourceSystem,
     mobile,
     pan,
@@ -227,7 +242,7 @@ async function getSourceLeadStatus(req, res) {
   });
   if (!tracking) return notFound(res, 'Source lead tracking record not found.');
 
-  const targetMobile = mobile || tracking.phone || tracking.mobile || sourceLeadId || sourceApplicationId;
+  const targetMobile = mobile || tracking.phone || tracking.mobile || sourceLeadId || sourceApplicationId || loanId;
   if (targetMobile) {
     customerModel.markCustomerLogin(targetMobile).catch(() => {});
   }

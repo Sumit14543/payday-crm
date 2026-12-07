@@ -1382,14 +1382,22 @@ async function migrate() {
   await ensureIndex('collection_ptps', 'idx_collection_ptps_case_status', 'INDEX idx_collection_ptps_case_status (case_id, status)');
 
   // Critical Performance Composite Indexes for Collections & Reports
-  await ensureIndex('cibil_reports', 'idx_cibil_reports_mobile', 'INDEX idx_cibil_reports_mobile (mobile_number)');
+  await ensureIndex('cibil_reports', 'idx_cibil_reports_mobile', 'INDEX idx_cibil_reports_mobile (mobile)');
   await ensureIndex('cibil_reports', 'idx_cibil_reports_pan', 'INDEX idx_cibil_reports_pan (pan)');
   await ensureIndex('aadhaar_reports', 'idx_aadhaar_app_id', 'INDEX idx_aadhaar_app_id (application_id)');
   await ensureIndex('aadhaar_reports', 'idx_aadhaar_lead_id', 'INDEX idx_aadhaar_lead_id (lead_id)');
   await ensureIndex('aadhaar_reports', 'idx_aadhaar_mobile', 'INDEX idx_aadhaar_mobile (mobile)');
+  await ensureIndex('aadhaar_reports', 'idx_aadhaar_reports_unique_id', 'INDEX idx_aadhaar_reports_unique_id (unique_id)');
   await ensureIndex('loan_repayments', 'idx_loan_repayments_status_date', 'INDEX idx_loan_repayments_status_date (status, payment_date)');
+  await ensureIndex('loan_repayments', 'idx_loan_repayments_application_id', 'INDEX idx_loan_repayments_application_id (application_id)');
+  await ensureIndex('loan_repayments', 'idx_loan_repayments_lead_id', 'INDEX idx_loan_repayments_lead_id (lead_id)');
   await ensureIndex('loan_repayment_schedule', 'idx_repayment_schedule_status_due', 'INDEX idx_repayment_schedule_status_due (status, due_date)');
+  await ensureIndex('loan_repayment_schedule', 'idx_repayment_schedule_application_id', 'INDEX idx_repayment_schedule_application_id (application_id)');
+  await ensureIndex('loan_repayment_schedule', 'idx_repayment_schedule_lead_id', 'INDEX idx_repayment_schedule_lead_id (lead_id)');
+  await ensureIndex('lead_accounting_payments', 'idx_lead_accounting_payments_application_id', 'INDEX idx_lead_accounting_payments_application_id (application_id)');
+  await ensureIndex('lead_accounting_payments', 'idx_lead_accounting_payments_lead_id', 'INDEX idx_lead_accounting_payments_lead_id (lead_id)');
   await ensureIndex('loans', 'idx_loans_customer_status', 'INDEX idx_loans_customer_status (customer_id, status)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_application_id', 'INDEX idx_loan_applications_application_id (application_id)');
   await ensureIndex('loan_applications', 'idx_loan_applications_source_lead', 'INDEX idx_loan_applications_source_lead (source_lead_id)');
 
 
