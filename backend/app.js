@@ -10,7 +10,7 @@ const asyncHandler = require('./utils/asyncHandler');
 const errorHandler = require('./middleware/errorHandler');
 const logger = require('./middleware/logger');
 const notFound = require('./middleware/notFound');
-const { DEFAULT_UPLOADS_ROOT, UPLOADS_ROOT } = require('./config/uploads');
+const { DEFAULT_UPLOADS_ROOT, GCS_CACHE_ROOT, STAGING_ROOT, UPLOADS_ROOT } = require('./config/uploads');
 
 const app = express();
 app.disable('x-powered-by');
@@ -71,13 +71,26 @@ const staticUploadOptions = {
   etag: true,
   lastModified: true,
 };
+// GCS-primary fetch: when GCS is configured, serve all CRM documents directly from GCS (skip /brand/ assets)
+app.use('/uploads', async (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (req.path === '/brand' || req.path.startsWith('/brand/')) return next();
+  const gcs = require('./config/gcs');
+  if (typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured()) {
+    if (await gcs.streamFromGCS(`/uploads${req.path}`, res)) return;
+  }
+  return next();
+});
 app.use('/uploads', express.static(UPLOADS_ROOT, staticUploadOptions));
+app.use('/uploads', express.static(STAGING_ROOT, staticUploadOptions));
+app.use('/uploads', express.static(GCS_CACHE_ROOT, staticUploadOptions));
 if (UPLOADS_ROOT !== DEFAULT_UPLOADS_ROOT) {
   app.use('/uploads', express.static(DEFAULT_UPLOADS_ROOT, staticUploadOptions));
 }
 
-// GCS Cloud Fallback: If file is deleted from local disk, stream seamlessly from GCS
+// GCS Cloud Fallback: If file is missing locally even when GCS_PREFIX/bucket lookup is custom, try GCS
 app.use('/uploads', async (req, res, next) => {
+  if (req.path === '/brand' || req.path.startsWith('/brand/')) return next();
   const gcs = require('./config/gcs');
   if (await gcs.streamFromGCS(`/uploads${req.path}`, res)) return;
   return next();

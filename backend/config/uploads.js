@@ -24,6 +24,46 @@ function resolveConfiguredUploadsRoot(value) {
 
 const os = require('os');
 const CONFIGURED_UPLOADS_ROOT = resolveConfiguredUploadsRoot(process.env.UPLOADS_DIR);
+const STAGING_ROOT = path.join(os.tmpdir(), 'payday-upload-staging');
+const GCS_CACHE_ROOT = path.join(os.tmpdir(), 'payday-gcs-cache');
+const TRUE_ENV_VALUES = new Set(['1', 'true', 'yes', 'on']);
+
+function isTruthyEnv(value) {
+  return TRUE_ENV_VALUES.has(String(value || '').trim().toLowerCase());
+}
+
+function isGcsSyncEnabled() {
+  const prefix = String(process.env.GCS_PREFIX || '').trim();
+  return isTruthyEnv(process.env.ENABLE_GCS_SYNC) || prefix.includes('test-uploads');
+}
+
+function isGcsOnlyMode() {
+  if (isTruthyEnv(process.env.GCS_KEEP_LOCAL_UPLOADS)) return false;
+  if (!isGcsSyncEnabled()) return false;
+  try {
+    const gcs = require('./gcs');
+    return typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured();
+  } catch {
+    return false;
+  }
+}
+
+function pruneTempDir(directory, maxAgeMs) {
+  if (!directory || !maxAgeMs) return;
+  fs.promises.readdir(directory, { withFileTypes: true }).then(async (entries) => {
+    const cutoff = Date.now() - maxAgeMs;
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const candidate = path.join(directory, entry.name);
+      try {
+        const stat = await fs.promises.stat(candidate);
+        if (stat.mtimeMs < cutoff) {
+          await fs.promises.unlink(candidate).catch(() => {});
+        }
+      } catch {}
+    }
+  }).catch(() => {});
+}
 
 function prepareUploadsRoot(candidateRoot) {
   try {
@@ -67,6 +107,32 @@ function ensureUploadDir(...segments) {
   return directory;
 }
 
+function ensureStagingDir(...segments) {
+  if (!isGcsOnlyMode()) {
+    return ensureUploadDir(...segments);
+  }
+  const directory = path.join(STAGING_ROOT, ...segments);
+  fs.mkdirSync(directory, { recursive: true });
+  pruneTempDir(directory, 60 * 60 * 1000);
+  return directory;
+}
+
+function documentOutputDir(...segments) {
+  if (!isGcsOnlyMode()) {
+    return ensureUploadDir(...segments);
+  }
+  const directory = path.join(GCS_CACHE_ROOT, ...segments);
+  fs.mkdirSync(directory, { recursive: true });
+  pruneTempDir(directory, 15 * 60 * 1000);
+  return directory;
+}
+
+function resolveExistingCandidate(rootDir, relativePath) {
+  const candidate = path.resolve(rootDir, relativePath);
+  if (candidate !== rootDir && !candidate.startsWith(`${rootDir}${path.sep}`)) return '';
+  return fs.existsSync(candidate) ? candidate : '';
+}
+
 function resolveUploadPath(value) {
   const uploadRef = String(value || '').trim();
   if (!uploadRef) return '';
@@ -80,6 +146,12 @@ function resolveUploadPath(value) {
   if (!candidate.startsWith(`${UPLOADS_ROOT}${path.sep}`) && candidate !== UPLOADS_ROOT) return '';
 
   if (fs.existsSync(candidate)) return candidate;
+
+  const staged = resolveExistingCandidate(STAGING_ROOT, relativePath);
+  if (staged) return staged;
+
+  const cached = resolveExistingCandidate(GCS_CACHE_ROOT, relativePath);
+  if (cached) return cached;
 
   const resolvedFallback = resolveUploadedFileName(relativePath);
   if (resolvedFallback && fs.existsSync(resolvedFallback)) {
@@ -116,27 +188,40 @@ function resolveUploadedFileName(value) {
   return path.resolve(UPLOADS_ROOT, fileName);
 }
 
-function syncUploadedFile(localFilePath, relativeUploadPath) {
-  const isEnabled = ['1', 'true', 'yes', 'on'].includes(
-    String(process.env.ENABLE_GCS_SYNC || '').trim().toLowerCase()
-  );
-  const prefix = String(process.env.GCS_PREFIX || '').trim();
+function shouldCleanupLocalAfterSync(localFilePath) {
+  if (!localFilePath || !isGcsOnlyMode()) return false;
+  const resolved = path.resolve(localFilePath);
+  return resolved.startsWith(`${STAGING_ROOT}${path.sep}`);
+}
 
+async function syncUploadedFile(localFilePath, relativeUploadPath) {
   // Safety guard: only sync if ENABLE_GCS_SYNC is on or testing prefix is configured
-  if (!isEnabled && !prefix.includes('test-uploads')) {
-    return;
+  if (!isGcsSyncEnabled()) {
+    return null;
   }
 
   const gcs = require('./gcs');
-  gcs.uploadToGCS(localFilePath, relativeUploadPath).catch((err) => {
+  try {
+    const result = await gcs.uploadToGCS(localFilePath, relativeUploadPath);
+    if (result && shouldCleanupLocalAfterSync(localFilePath)) {
+      await fs.promises.unlink(localFilePath).catch(() => {});
+    }
+    return result;
+  } catch (err) {
     console.warn(`[GCS Sync] Failed to sync ${relativeUploadPath} to GCS:`, err.message);
-  });
+    return null;
+  }
 }
 
 module.exports = {
   DEFAULT_UPLOADS_ROOT,
+  GCS_CACHE_ROOT,
+  STAGING_ROOT,
   UPLOADS_ROOT,
+  documentOutputDir,
+  ensureStagingDir,
   ensureUploadDir,
+  isGcsOnlyMode,
   resolveUploadPath,
   uploadPath,
   syncUploadedFile,

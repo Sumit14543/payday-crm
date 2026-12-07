@@ -6,9 +6,11 @@ const asyncHandler = require('../utils/asyncHandler');
 const collectionController = require('../controllers/collectionController');
 const referenceController = require('../controllers/referenceController');
 const { requireRole } = require('../middleware/auth');
-const { ensureUploadDir } = require('../config/uploads');
+const { ensureStagingDir, ensureUploadDir } = require('../config/uploads');
 
-const paymentProofDir = ensureUploadDir('payment-proofs');
+const resolvePaymentProofDir = () => (
+  typeof ensureStagingDir === 'function' ? ensureStagingDir('payment-proofs') : ensureUploadDir('payment-proofs')
+);
 
 const uploadProof = multer({
   fileFilter: (req, file, callback) => {
@@ -23,7 +25,7 @@ const uploadProof = multer({
   },
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   storage: multer.diskStorage({
-    destination: (req, file, callback) => callback(null, paymentProofDir),
+    destination: (req, file, callback) => callback(null, resolvePaymentProofDir()),
     filename: (req, file, callback) => {
       const ext = path.extname(file.originalname || '.png').toLowerCase();
       const caseId = String(req.params.caseId || 'case').replace(/[^a-z0-9_-]/gi, '_');

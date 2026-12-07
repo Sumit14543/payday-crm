@@ -25,8 +25,13 @@ async function downloadUpload(req, res) {
     throw error;
   }
 
+  const gcs = require('../config/gcs');
+  const isBrandAsset = uploadRef.replace(/^\/+/, '').startsWith('uploads/brand/');
+  if (!isBrandAsset && typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured()) {
+    if (await gcs.streamFromGCS(uploadRef, res)) return;
+  }
+
   if (!fs.existsSync(filePath)) {
-    const gcs = require('../config/gcs');
     if (await gcs.streamFromGCS(uploadRef, res)) return;
 
     const error = new Error('File not found.');

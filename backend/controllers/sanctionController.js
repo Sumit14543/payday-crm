@@ -7,7 +7,7 @@ const camSheetModel = require('../models/camSheetModel');
 const loanAgreementModel = require('../models/loanAgreementModel');
 const sanctionModel = require('../models/sanctionModel');
 const leadModel = require('../models/leadModel');
-const { ensureUploadDir, resolveUploadPath, uploadPath, syncUploadedFile } = require('../config/uploads');
+const { ensureStagingDir, ensureUploadDir, resolveUploadPath, uploadPath, syncUploadedFile } = require('../config/uploads');
 const leadStatusModel = require('../models/leadStatusModel');
 const authkeyWhatsAppService = require('../services/authkeyWhatsAppService');
 const emailService = require('../services/emailService');
@@ -15,7 +15,9 @@ const sanctionLetterService = require('../services/sanctionLetterService');
 const { notFound, requireFields, success } = require('../utils/http');
 const { query } = require('../config/db');
 
-const acceptanceDir = ensureUploadDir('sanction-acceptance');
+const resolveAcceptanceDir = () => (
+  typeof ensureStagingDir === 'function' ? ensureStagingDir('sanction-acceptance') : ensureUploadDir('sanction-acceptance')
+);
 const sanctionsDir = uploadPath('sanctions');
 
 function buildPublicFileUrl(req, filePath) {
@@ -37,7 +39,7 @@ const acceptanceUpload = multer({
   },
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
   storage: multer.diskStorage({
-    destination: (req, file, callback) => callback(null, acceptanceDir),
+    destination: (req, file, callback) => callback(null, resolveAcceptanceDir()),
     filename: (req, file, callback) => {
       const leadId = String(req.params.id || 'lead').replace(/[^a-z0-9_-]/gi, '_');
       callback(null, `${leadId}-sanction-acceptance-${Date.now()}.pdf`);

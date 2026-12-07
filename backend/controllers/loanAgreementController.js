@@ -8,7 +8,7 @@ const loanAgreementModel = require('../models/loanAgreementModel');
 const sanctionModel = require('../models/sanctionModel');
 const digioService = require('../services/digioService');
 const loanAgreementService = require('../services/loanAgreementService');
-const { resolveUploadPath: resolveConfiguredUploadPath, uploadPath, syncUploadedFile } = require('../config/uploads');
+const { documentOutputDir, isGcsOnlyMode, resolveUploadPath: resolveConfiguredUploadPath, uploadPath, syncUploadedFile } = require('../config/uploads');
 const { notFound, success } = require('../utils/http');
 const { privateDocumentName } = require('../utils/documentStorage');
 
@@ -197,18 +197,32 @@ async function saveSignedPdfBuffer(agreement, fileBuffer) {
     error.statusCode = 502; error.publicMessage = error.message; throw error;
   }
 
-  await fs.promises.mkdir(signedDir, { recursive: true });
+  const targetDir = typeof documentOutputDir === 'function' ? documentOutputDir('agreements', 'signed') : signedDir;
+  await fs.promises.mkdir(targetDir, { recursive: true });
   const fileName = privateDocumentName(signedAgreementFileName(agreement));
-  const absolutePath = path.join(signedDir, fileName);
+  const absolutePath = path.join(targetDir, fileName);
   const relativePath = `/uploads/agreements/signed/${fileName}`;
   await fs.promises.writeFile(absolutePath, fileBuffer);
+  let syncedResult = null;
   if (typeof syncUploadedFile === 'function') {
-    syncUploadedFile(absolutePath, relativePath);
+    syncedResult = await syncUploadedFile(absolutePath, relativePath);
+  }
+  if (syncedResult && typeof isGcsOnlyMode === 'function' && isGcsOnlyMode() && typeof fs.promises?.unlink === 'function') {
+    await fs.promises.unlink(absolutePath).catch(() => {});
   }
   return relativePath;
 }
 
 async function fetchAndSaveSignedPdf(agreement, providerStatus = {}) {
+  if (agreement.signedPdfPath) {
+    const gcs = require('../config/gcs');
+    if (typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured() && typeof gcs.checkGCSFileExists === 'function') {
+      if (await gcs.checkGCSFileExists(agreement.signedPdfPath)) {
+        return agreement.signedPdfPath;
+      }
+    }
+  }
+
   const existingSignedPath = resolveUploadPath(agreement.signedPdfPath);
   if (existingSignedPath && fs.existsSync(existingSignedPath)) return agreement.signedPdfPath;
 
@@ -362,13 +376,22 @@ async function downloadSignedLoanAgreement(req, res) {
   }
 
   const downloadName = signedAgreementFileName(agreement);
+  const gcs = require('../config/gcs');
+  if (agreement.signedPdfPath && typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured()) {
+    if (await gcs.streamFromGCS(agreement.signedPdfPath, res, {
+      contentType: 'application/pdf',
+      filename: downloadName,
+    })) {
+      return;
+    }
+  }
+
   const existingSignedPath = resolveUploadPath(agreement.signedPdfPath);
   if (existingSignedPath && fs.existsSync(existingSignedPath)) {
     return sendPdfFile(res, existingSignedPath, downloadName);
   }
 
   if (agreement.signedPdfPath) {
-    const gcs = require('../config/gcs');
     if (await gcs.streamFromGCS(agreement.signedPdfPath, res, {
       contentType: 'application/pdf',
       filename: downloadName,
@@ -447,6 +470,12 @@ async function downloadSignedLoanAgreement(req, res) {
 
   const savedPath = resolveUploadPath(agreement.signedPdfPath);
   if (!savedPath || !fs.existsSync(savedPath)) {
+    if (agreement.signedPdfPath && await gcs.streamFromGCS(agreement.signedPdfPath, res, {
+      contentType: 'application/pdf',
+      filename: downloadName,
+    })) {
+      return;
+    }
     const error = new Error('Signed PDF was fetched but could not be found on the server.');
     error.statusCode = 404;
     error.publicMessage = error.message;

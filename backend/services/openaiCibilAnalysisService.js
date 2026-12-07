@@ -158,20 +158,29 @@ async function analyzeCibilPdf({ lead, report }) {
     throw error;
   }
 
-  const localPath = resolveLocalUploadPath(report.pdfUrl);
+  const pdfRef = String(report.pdfUrl || '').trim();
+  const isLocalRef = pdfRef.startsWith('/uploads/');
+  const gcs = isLocalRef ? require('../config/gcs') : null;
   let openaiFileId = '';
   let fileContent;
-  if (localPath) {
-    fileContent = { type: 'input_file', file_id: openaiFileId = await uploadPdf(localPath) };
-  } else {
-    let gcsBuffer = null;
-    if (String(report.pdfUrl || '').trim().startsWith('/uploads/')) {
-      const gcs = require('../config/gcs');
-      gcsBuffer = await gcs.downloadBufferFromGCS(report.pdfUrl);
+
+  if (gcs && typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured()) {
+    const gcsBuffer = await gcs.downloadBufferFromGCS(pdfRef);
+    if (gcsBuffer && gcsBuffer.length) {
+      fileContent = { type: 'input_file', file_id: openaiFileId = await uploadPdfBuffer(gcsBuffer, path.basename(pdfRef)) };
     }
-    fileContent = gcsBuffer && gcsBuffer.length
-      ? { type: 'input_file', file_id: openaiFileId = await uploadPdfBuffer(gcsBuffer, path.basename(report.pdfUrl)) }
-      : { type: 'input_file', file_url: report.pdfUrl };
+  }
+
+  if (!fileContent) {
+    const localPath = resolveLocalUploadPath(pdfRef);
+    if (localPath) {
+      fileContent = { type: 'input_file', file_id: openaiFileId = await uploadPdf(localPath) };
+    } else {
+      const gcsBuffer = gcs ? await gcs.downloadBufferFromGCS(pdfRef) : null;
+      fileContent = gcsBuffer && gcsBuffer.length
+        ? { type: 'input_file', file_id: openaiFileId = await uploadPdfBuffer(gcsBuffer, path.basename(pdfRef)) }
+        : { type: 'input_file', file_url: pdfRef };
+    }
   }
 
   const requestBody = {

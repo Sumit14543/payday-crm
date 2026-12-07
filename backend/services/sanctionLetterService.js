@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const sharp = require('sharp');
-const { ensureUploadDir, uploadPath, syncUploadedFile } = require('../config/uploads');
+const { documentOutputDir, ensureUploadDir, uploadPath, syncUploadedFile } = require('../config/uploads');
 const emailService = require('./emailService');
 const { getActiveBrand } = require('../config/db');
 const { formatSanctionDate } = require('../utils/sanctionDates');
@@ -219,10 +219,11 @@ async function generateSanctionPdf(sanction) {
     }
   }
 
-  await fs.promises.mkdir(sanctionsDir, { recursive: true });
+  const targetDir = typeof documentOutputDir === 'function' ? documentOutputDir('sanctions') : sanctionsDir;
+  await fs.promises.mkdir(targetDir, { recursive: true });
   const logoPath = await resolveLogoPath();
   const fileName = require('../utils/documentStorage').privateDocumentName(`${sanction.agreementNumber.replace(/[^a-z0-9_-]/gi, '_')}.pdf`);
-  const absolutePath = path.join(sanctionsDir, fileName);
+  const absolutePath = path.join(targetDir, fileName);
   const relativePath = `/uploads/sanctions/${fileName}`;
   const summary = agreementSummary(sanction);
 
@@ -307,7 +308,7 @@ async function generateSanctionPdf(sanction) {
   });
 
   if (typeof syncUploadedFile === 'function') {
-    syncUploadedFile(absolutePath, relativePath);
+    await syncUploadedFile(absolutePath, relativePath);
   }
 
   return { absolutePath, relativePath };

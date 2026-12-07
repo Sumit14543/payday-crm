@@ -358,3 +358,142 @@ test('integration sanction, signed agreement, sanction email/download, and CIBIL
   assert.equal(analysisResult.analysis.cibilScore, 750);
   assert.equal(JSON.parse(fetchCalls[1].body).input[0].content[0].file_id, 'file_gcs_123');
 });
+
+test('GCS-only upload staging writes outside UPLOADS_ROOT and cleans up staged file only after confirmed upload', async () => {
+  const os = require('node:os');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'payday-gcs-staging-test-'));
+  const uploadsRoot = path.join(root, 'uploads');
+  let uploadBehavior = 'fail';
+  const uploadedCalls = [];
+  const uploadsModule = load('backend/config/uploads.js', {
+    fs: require('node:fs'),
+    './env': {},
+    './gcs': {
+      isGCSConfigured: () => true,
+      uploadToGCS: async (localPath, relPath) => {
+        uploadedCalls.push({ localPath, relPath });
+        if (uploadBehavior === 'fail') throw new Error('Simulated GCS outage');
+        if (uploadBehavior === 'null') return null;
+        return { bucket: 'test-bucket', path: relPath };
+      },
+    },
+  }, {
+    process: {
+      env: { ENABLE_GCS_SYNC: 'true', UPLOADS_DIR: uploadsRoot },
+    },
+  });
+
+  try {
+    assert.equal(uploadsModule.isGcsOnlyMode(), true);
+    const stagingDir = uploadsModule.ensureStagingDir('lead-documents');
+    const outputDir = uploadsModule.documentOutputDir('sanctions');
+    assert.ok(stagingDir.startsWith(uploadsModule.STAGING_ROOT));
+    assert.ok(outputDir.startsWith(uploadsModule.GCS_CACHE_ROOT));
+    assert.equal(require('node:fs').existsSync(path.join(uploadsRoot, 'lead-documents')), false);
+
+    const stagedFile = path.join(stagingDir, `stage-${Date.now()}.pdf`);
+    await fs.writeFile(stagedFile, '%PDF-1.4\nstaged\n%%EOF');
+    assert.equal(uploadsModule.resolveUploadPath(`/uploads/lead-documents/${path.basename(stagedFile)}`), stagedFile);
+
+    // Failed GCS upload must preserve the staged file so no data is lost
+    await uploadsModule.syncUploadedFile(stagedFile, `/uploads/lead-documents/${path.basename(stagedFile)}`);
+    assert.equal(require('node:fs').existsSync(stagedFile), true);
+
+    // Null/skipped upload must also preserve the staged file
+    uploadBehavior = 'null';
+    await uploadsModule.syncUploadedFile(stagedFile, `/uploads/lead-documents/${path.basename(stagedFile)}`);
+    assert.equal(require('node:fs').existsSync(stagedFile), true);
+
+    // Confirmed GCS upload removes the staged file cleanly
+    uploadBehavior = 'succeed';
+    await uploadsModule.syncUploadedFile(stagedFile, `/uploads/lead-documents/${path.basename(stagedFile)}`);
+    assert.equal(require('node:fs').existsSync(stagedFile), false);
+    assert.equal(uploadedCalls.length, 3);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test('GCS-first fetch serves documents from GCS before local disk when GCS is configured', async () => {
+  const localReads = [];
+  const fsPresent = {
+    existsSync: () => true,
+    promises: {
+      mkdir: async () => {},
+      writeFile: async () => {},
+      readFile: async (p) => { localReads.push(p); return Buffer.from('%PDF-1.4\nlocal\n%%EOF'); },
+    },
+  };
+  const streamedPaths = [];
+  const downloadedBuffers = [];
+  const gcsConfiguredMock = {
+    isGCSConfigured: () => true,
+    streamFromGCS: async (relPath, res, opts = {}) => {
+      streamedPaths.push(relPath);
+      res.setHeader('Content-Type', opts.contentType || 'application/pdf');
+      res.status(200);
+      return true;
+    },
+    downloadBufferFromGCS: async (relPath) => {
+      downloadedBuffers.push(relPath);
+      return Buffer.from(`%PDF-1.4\ngcs:${relPath}\n%%EOF`);
+    },
+  };
+
+  // 1. fileController prefers GCS for non-brand documents even when a local file exists, and keeps /uploads/brand local
+  let sentFile = '';
+  const fileController = load('backend/controllers/fileController.js', {
+    fs: fsPresent,
+    '../config/uploads': { resolveUploadPath: (p) => `/local${p}` },
+    '../config/gcs': gcsConfiguredMock,
+  });
+  const docRes = { ...response(), sendFile(p) { sentFile = p; return this; } };
+  await fileController.downloadUpload({ query: { path: '/uploads/lead-documents/doc.pdf' } }, docRes);
+  assert.deepEqual(streamedPaths, ['/uploads/lead-documents/doc.pdf']);
+  assert.equal(sentFile, '');
+
+  const brandRes = { ...response(), sendFile(p) { sentFile = p; return this; } };
+  await fileController.downloadUpload({ query: { path: '/uploads/brand/logo.png' } }, brandRes);
+  assert.equal(streamedPaths.length, 1);
+  assert.equal(sentFile, '/local/uploads/brand/logo.png');
+
+  // 2. signed loan agreement controller prefers GCS before local disk
+  const agreementController = load('backend/controllers/loanAgreementController.js', {
+    fs: fsPresent,
+    '../config/uploads': { resolveUploadPath: (p) => `/local${p}`, uploadPath: (...p) => p.join('/'), syncUploadedFile: () => {} },
+    '../config/gcs': gcsConfiguredMock,
+    '../models/activityModel': {},
+    '../models/auditModel': {},
+    '../models/leadModel': { findById: async () => ({ id: 'APP-1', rawId: 1 }) },
+    '../models/leadStatusModel': {},
+    '../models/loanAgreementModel': {
+      findLatestByLead: async () => ({ id: 1, agreementNumber: 'WQTMN101', signerName: 'User', signedPdfPath: '/uploads/agreements/signed/WQTMN101-signed.pdf', providerDocumentId: 'DID-1' }),
+    },
+    '../models/sanctionModel': {},
+    '../services/digioService': {},
+    '../services/loanAgreementService': {},
+    '../utils/http': http,
+    '../utils/documentStorage': { privateDocumentName: (n) => n },
+  });
+  await agreementController.downloadSignedLoanAgreement({ params: { id: 'APP-1' } }, response());
+  assert.ok(streamedPaths.includes('/uploads/agreements/signed/WQTMN101-signed.pdf'));
+
+  // 3. OpenAI CIBIL analysis prefers GCS buffer before local disk
+  const cibilAnalysis = load('backend/services/openaiCibilAnalysisService.js', {
+    fs: fsPresent,
+    '../config/env': { config: { openai: { apiKey: 'test-key', model: 'gpt-4.1', timeoutMs: 5000 } } },
+    '../config/uploads': { resolveUploadPath: (p) => `/local${p}` },
+    '../config/gcs': gcsConfiguredMock,
+  }, {
+    FormData,
+    Blob,
+    fetch: async (url) => {
+      if (url.endsWith('/files')) return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'file_gcs_first' }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_2', output_text: '{"cibilScore":760,"riskCategory":"Low Risk"}' }) };
+    },
+  });
+  const resAnalysis = await cibilAnalysis.analyzeCibilPdf({ lead: { name: 'User' }, report: { pdfUrl: '/uploads/cibil/cibil_99.pdf' } });
+  assert.equal(resAnalysis.openaiFileId, 'file_gcs_first');
+  assert.deepEqual(downloadedBuffers, ['/uploads/cibil/cibil_99.pdf']);
+  assert.equal(localReads.length, 0);
+});

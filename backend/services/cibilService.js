@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
-const { ensureUploadDir, syncUploadedFile } = require('../config/uploads');
+const { documentOutputDir, ensureUploadDir, isGcsOnlyMode, syncUploadedFile } = require('../config/uploads');
 const { config } = require('../config/env');
 
 const BIFROST_CONSENT_TEXT = 'We confirm and undertake that valid end-user consent has been obtained for fetching CIBIL REPORT using MOBILE NUMBER, and that such consent remains active and unrevoked at the time of this request.';
@@ -438,13 +438,16 @@ async function normalizeDigitapApiResponse(payload, lead = {}) {
       const cleaned = result.result_pdf.replace(/^data:application\/pdf;base64,/, '').trim();
       const buffer = Buffer.from(cleaned, 'base64');
       if (buffer.length > 0) {
-        const uploadDir = ensureUploadDir('cibil');
+        const uploadDir = typeof documentOutputDir === 'function' ? documentOutputDir('cibil') : ensureUploadDir('cibil');
         const filename = `cibil_${lead?.rawId || lead?.id || 'lead'}_${Date.now()}.pdf`;
         const fullPath = path.join(uploadDir, filename);
         fs.writeFileSync(fullPath, buffer);
         pdfUrl = `/uploads/cibil/${filename}`;
         if (typeof syncUploadedFile === 'function') {
-          syncUploadedFile(fullPath, pdfUrl);
+          const synced = await syncUploadedFile(fullPath, pdfUrl);
+          if (synced && typeof isGcsOnlyMode === 'function' && isGcsOnlyMode() && typeof fs.promises?.unlink === 'function') {
+            await fs.promises.unlink(fullPath).catch(() => {});
+          }
         }
       }
     } catch (e) {
@@ -455,7 +458,7 @@ async function normalizeDigitapApiResponse(payload, lead = {}) {
   // If no PDF yet, but we have result_json, generate summary PDF using pdfkit
   if (!pdfUrl && hasResultJson) {
     try {
-      const uploadDir = ensureUploadDir('cibil');
+      const uploadDir = typeof documentOutputDir === 'function' ? documentOutputDir('cibil') : ensureUploadDir('cibil');
       const filename = `cibil_${lead?.rawId || lead?.id || 'lead'}_${Date.now()}.pdf`;
       const fullPath = path.join(uploadDir, filename);
       await generateCibilSummaryPdf({
@@ -467,7 +470,10 @@ async function normalizeDigitapApiResponse(payload, lead = {}) {
       });
       pdfUrl = `/uploads/cibil/${filename}`;
       if (typeof syncUploadedFile === 'function') {
-        syncUploadedFile(fullPath, pdfUrl);
+        const synced = await syncUploadedFile(fullPath, pdfUrl);
+        if (synced && typeof isGcsOnlyMode === 'function' && isGcsOnlyMode() && typeof fs.promises?.unlink === 'function') {
+          await fs.promises.unlink(fullPath).catch(() => {});
+        }
       }
       console.log(`[CIBIL Service] Generated summary PDF from result_json at: ${pdfUrl}`);
     } catch (e) {

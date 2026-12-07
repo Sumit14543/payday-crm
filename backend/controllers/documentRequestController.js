@@ -10,12 +10,14 @@ const leadModel = require('../models/leadModel');
 const leadStatusModel = require('../models/leadStatusModel');
 const telecallerModel = require('../models/telecallerModel');
 const { config } = require('../config/env');
-const { ensureUploadDir, syncUploadedFile } = require('../config/uploads');
+const { ensureStagingDir, ensureUploadDir, syncUploadedFile } = require('../config/uploads');
 const authkeyWhatsAppService = require('../services/authkeyWhatsAppService');
 const { getTenantPool, tenantLocalStorage } = require('../config/db');
 const { notFound, requireFields, success } = require('../utils/http');
 
-const uploadDir = ensureUploadDir('lead-documents');
+const resolveDocumentUploadDir = () => (
+  typeof ensureStagingDir === 'function' ? ensureStagingDir('lead-documents') : ensureUploadDir('lead-documents')
+);
 
 const ALLOWED_DOCUMENT_KEYS = new Set([
   'pan',
@@ -46,7 +48,7 @@ const ALLOWED_DOCUMENT_KEYS = new Set([
 ]);
 
 const storage = multer.diskStorage({
-  destination: (req, file, callback) => callback(null, uploadDir),
+  destination: (req, file, callback) => callback(null, resolveDocumentUploadDir()),
   filename: (req, file, callback) => {
     const requests = req.documentRequests || [];
     if (!requests.some(request => file.fieldname === 'document_' + request.id || file.fieldname === 'document_' + request.documentKey || (requests.length === 1 && file.fieldname === 'document'))) return callback(new Error('Unexpected document field.'), false);
@@ -355,7 +357,7 @@ async function uploadPublicDocument(req, res) {
     if (!file) continue;
 
     const relativePath = `/uploads/lead-documents/${file.filename}`;
-    syncUploadedFile(file.path, relativePath);
+    await syncUploadedFile(file.path, relativePath);
     const updatedRequest = await documentRequestModel.markUploaded(request, {
       mimeType: file.mimetype,
       originalName: file.originalname,

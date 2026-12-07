@@ -262,8 +262,13 @@ async function downloadSourceSanctionPdf(req, res) {
 
   const filePath = resolveUploadPath(sanction.pdfPath);
   const downloadName = `${sanction.agreementNumber || 'sanction-letter'}.pdf`;
+  const gcs = require('../config/gcs');
+  if (typeof gcs.isGCSConfigured === 'function' && gcs.isGCSConfigured()) {
+    if (await gcs.streamFromGCS(sanction.pdfPath, res, { contentType: 'application/pdf', filename: downloadName })) {
+      return;
+    }
+  }
   if (!filePath || !fs.existsSync(filePath)) {
-    const gcs = require('../config/gcs');
     if (await gcs.streamFromGCS(sanction.pdfPath, res, { contentType: 'application/pdf', filename: downloadName })) {
       return;
     }

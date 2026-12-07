@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const sharp = require('sharp');
-const { uploadPath, syncUploadedFile } = require('../config/uploads');
+const { documentOutputDir, uploadPath, syncUploadedFile } = require('../config/uploads');
 const { privateDocumentName } = require('../utils/documentStorage');
 const { BRAND } = require('./sanctionLetterService');
 const { getActiveBrand } = require('../config/db');
@@ -210,11 +210,12 @@ function borrowerAddress(lead) {
 }
 
 async function generateLoanAgreementPdf({ lead, sanction, agreement }) {
-  await fs.promises.mkdir(agreementsDir, { recursive: true });
+  const targetDir = typeof documentOutputDir === 'function' ? documentOutputDir('agreements') : agreementsDir;
+  await fs.promises.mkdir(targetDir, { recursive: true });
   const logoPath = await resolveLogoPath();
   const borrowerSegment = safeFileName(sanction.borrower || lead.name || 'borrower');
   const fileName = privateDocumentName(`${safeFileName(sanction.agreementNumber)}-${borrowerSegment}-loan-agreement.pdf`);
-  const absolutePath = path.join(agreementsDir, fileName);
+  const absolutePath = path.join(targetDir, fileName);
   const relativePath = `/uploads/agreements/${fileName}`;
   const signerBox = { page: 1, llx: 350, lly: 92, urx: 520, ury: 150 };
 
@@ -346,7 +347,7 @@ async function generateLoanAgreementPdf({ lead, sanction, agreement }) {
   });
 
   if (typeof syncUploadedFile === 'function') {
-    syncUploadedFile(absolutePath, relativePath);
+    await syncUploadedFile(absolutePath, relativePath);
   }
 
   return { absolutePath, relativePath, signatureCoordinates: signerBox };
