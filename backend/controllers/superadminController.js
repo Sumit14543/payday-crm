@@ -677,8 +677,8 @@ async function updateTenantUser(req, res) {
 
     if (is_active !== undefined) {
       await query(
-        'UPDATE crm_users SET is_active = ? WHERE id = ?',
-        [activeValue ? 1 : 0, userId]
+        'UPDATE crm_users SET is_active = ?, on_duty = CASE WHEN ? = 0 THEN 0 ELSE on_duty END WHERE id = ?',
+        [activeValue ? 1 : 0, activeValue ? 1 : 0, userId]
       );
     }
 
@@ -896,7 +896,14 @@ async function getTenantTelecallers(req, res) {
             pool.query(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)))
           );
 
-        const users = await query('SELECT id, email, name, role, is_active, on_duty, last_assigned_at, created_at FROM crm_users WHERE role = "telecaller"');
+        const users = await query(`
+          SELECT id, email, name, role, is_active, on_duty, last_assigned_at, created_at
+          FROM crm_users
+          WHERE role = 'telecaller'
+            AND is_active = 1
+            AND LOWER(email) NOT LIKE 'telecaller@%'
+            AND LOWER(email) NOT LIKE 'support@%'
+        `);
         for (const u of users) {
           const mappings = await query('SELECT product_slug FROM user_product_mappings WHERE user_id = ?', [u.id]);
           allTelecallers.push({

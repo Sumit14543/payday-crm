@@ -18,6 +18,9 @@ const NON_TELECALLER_KEYS = new Set([
   'creditmanager',
   'accountant',
   'telecaller',
+  'support',
+  'waqttelecaller',
+  'waqtsupporttelecaller',
   'crmuser',
   'shruti',
   'shrutisingh',
@@ -367,7 +370,11 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       GROUP BY agentName
     `, dateParamsApp).catch(() => []),
     query(`
-      SELECT name, email FROM crm_users WHERE role = 'telecaller' AND is_active = 1
+      SELECT name, email FROM crm_users
+      WHERE role = 'telecaller'
+        AND is_active = 1
+        AND LOWER(email) NOT LIKE 'telecaller@%'
+        AND LOWER(email) NOT LIKE 'support@%'
     `).catch(() => []),
     fetchDisbursedAttributionRows(dateConditionDisbursement, dateConditionLoan, dateParamsDisbursement),
   ]);

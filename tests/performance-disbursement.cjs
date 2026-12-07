@@ -296,3 +296,27 @@ test('getTelecallerPerformance merges Nandni and nandini@ aliases under one tele
   assert.equal(result.telecallers[0].disbursedLoans, 1);
   assert.equal(result.telecallers[0].totalCalls, 3);
 });
+
+test('getTelecallerPerformance excludes placeholder Waqt Telecaller and Waqt Support Telecaller accounts', async () => {
+  const capturedSql = [];
+  async function mockQuery(sql) {
+    capturedSql.push(sql);
+    if (sql.includes('FROM lead_call_logs lcl')) {
+      return [
+        { actor: 'Waqt Telecaller', totalCalls: 5, interestedCalls: 0, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 0, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 10 },
+        { actor: 'Waqt Support Telecaller', totalCalls: 2, interestedCalls: 0, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 0, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 10 },
+      ];
+    }
+    return [];
+  }
+
+  const performanceModel = load('backend/models/performanceModel.js', {
+    '../config/db': { query: mockQuery },
+    '../utils/sanctionDates': require('../backend/utils/sanctionDates'),
+  });
+
+  const result = await performanceModel.getTelecallerPerformance({ period: 'all' });
+  assert.equal(result.telecallers.length, 0);
+  const crmUsersQuery = capturedSql.find((s) => s.includes('FROM crm_users'));
+  assert.ok(crmUsersQuery && crmUsersQuery.includes("NOT LIKE 'telecaller@%'") && crmUsersQuery.includes("NOT LIKE 'support@%'"));
+});

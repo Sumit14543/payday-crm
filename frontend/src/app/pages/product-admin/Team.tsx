@@ -22,8 +22,9 @@ import {
   PhoneCall,
   IndianRupee,
   Power,
+  UserX,
 } from "lucide-react";
-import { apiGet, apiPost } from "../../lib/api";
+import { apiGet, apiPatch, apiPost } from "../../lib/api";
 import { TeamPerformanceDashboard } from "../TeamPerformanceDashboard";
 
 type WorkExperience = {
@@ -196,6 +197,8 @@ export function Team() {
   const [loading, setLoading] = useState(true);
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [togglingUserId, setTogglingUserId] = useState<number | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
+  const [removingUserId, setRemovingUserId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [dutyFilter, setDutyFilter] = useState("all");
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
@@ -260,6 +263,28 @@ export function Team() {
     }
   };
 
+  const handleDeactivateMember = async (member: TeamMember, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!member.rawId) return;
+    setRemovingUserId(member.rawId);
+    try {
+      await apiPatch(`/superadmin/users/${member.rawId}`, {
+        tenantSlug: member.tenantSlug || "waqtfinance",
+        is_active: false,
+      });
+      setTelecallers((prev) => prev.filter((row) => Number(row.id) !== member.rawId));
+      if (selectedMemberId === member.id) {
+        setSelectedMemberId(null);
+      }
+      setConfirmRemoveId(null);
+    } catch (err) {
+      console.error("Failed to remove telecaller from roster:", err);
+      setRosterError("Failed to remove telecaller. Please try again.");
+    } finally {
+      setRemovingUserId(null);
+    }
+  };
+
   const perfByKey = useMemo(() => {
     const map = new Map<string, TelecallerPerfRow>();
     for (const row of perfRows) {
@@ -273,7 +298,12 @@ export function Team() {
 
   const teamList = useMemo<TeamMember[]>(() => {
     return telecallers
-      .filter((t) => Number(t.is_active ?? 1) === 1)
+      .filter((t) => {
+        if (Number(t.is_active ?? 1) !== 1) return false;
+        const email = String(t.email || "").trim().toLowerCase();
+        if (email.startsWith("telecaller@") || email.startsWith("support@")) return false;
+        return true;
+      })
       .map((t) => {
         const nameKey = getAgentKey(t.name);
         const emailKey = getAgentKey(t.email);
@@ -708,6 +738,41 @@ export function Team() {
                           >
                             <Eye className="w-4 h-4" />
                           </button>
+
+                          {confirmRemoveId === member.rawId ? (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <button
+                                type="button"
+                                disabled={removingUserId === member.rawId}
+                                onClick={(e) => handleDeactivateMember(member, e)}
+                                className="rounded-lg bg-rose-600 hover:bg-rose-700 px-2 py-1 text-[10px] font-bold text-white cursor-pointer disabled:opacity-60"
+                              >
+                                {removingUserId === member.rawId ? "..." : "Remove"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmRemoveId(null)}
+                                className="rounded-lg border border-slate-200 dark:border-slate-700 px-2 py-1 text-[10px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmRemoveId(member.rawId);
+                              }}
+                              className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-500/10 transition cursor-pointer"
+                              title="Remove / Deactivate Telecaller"
+                            >
+                              <UserX className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
