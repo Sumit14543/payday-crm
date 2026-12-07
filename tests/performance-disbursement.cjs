@@ -297,14 +297,18 @@ test('getTelecallerPerformance merges Nandni and nandini@ aliases under one tele
   assert.equal(result.telecallers[0].totalCalls, 3);
 });
 
-test('getTelecallerPerformance excludes placeholder Waqt Telecaller and Waqt Support Telecaller accounts', async () => {
+test('getTelecallerPerformance tracks support@waqtmoney.in as Shivani while excluding @waqtfinance.com placeholders', async () => {
   const capturedSql = [];
   async function mockQuery(sql) {
     capturedSql.push(sql);
+    if (sql.includes('FROM crm_users')) {
+      return [{ name: 'Support Telecaller (All Leads)', email: 'support@waqtmoney.in' }];
+    }
     if (sql.includes('FROM lead_call_logs lcl')) {
       return [
         { actor: 'Waqt Telecaller', totalCalls: 5, interestedCalls: 0, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 0, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 10 },
         { actor: 'Waqt Support Telecaller', totalCalls: 2, interestedCalls: 0, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 0, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 10 },
+        { actor: 'support@waqtmoney.in', totalCalls: 4, interestedCalls: 2, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 1, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 30 },
       ];
     }
     return [];
@@ -316,7 +320,9 @@ test('getTelecallerPerformance excludes placeholder Waqt Telecaller and Waqt Sup
   });
 
   const result = await performanceModel.getTelecallerPerformance({ period: 'all' });
-  assert.equal(result.telecallers.length, 0);
+  assert.equal(result.telecallers.length, 1);
+  assert.equal(result.telecallers[0].actor, 'Shivani');
+  assert.equal(result.telecallers[0].totalCalls, 4);
   const crmUsersQuery = capturedSql.find((s) => s.includes('FROM crm_users'));
-  assert.ok(crmUsersQuery && crmUsersQuery.includes("NOT LIKE 'telecaller@%'") && crmUsersQuery.includes("NOT LIKE 'support@%'"));
+  assert.ok(crmUsersQuery && crmUsersQuery.includes("NOT LIKE 'telecaller@%'") && crmUsersQuery.includes("<> 'support@waqtfinance.com'"));
 });

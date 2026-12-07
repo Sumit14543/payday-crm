@@ -83,7 +83,18 @@ type TeamMember = {
 
 function getAgentKey(value: string | undefined | null): string {
   if (!value) return "";
-  let str = String(value).trim().toLowerCase();
+  const rawLower = String(value).trim().toLowerCase();
+  if (rawLower === "support@waqtfinance.com" || rawLower === "telecaller@waqtfinance.com") {
+    return "waqtplaceholder";
+  }
+  if (
+    rawLower === "support@waqtmoney.in" ||
+    rawLower.includes("support telecaller (all leads)") ||
+    rawLower === "support telecaller"
+  ) {
+    return "shivani";
+  }
+  let str = rawLower;
   if (str.includes("@")) {
     str = str.split("@")[0];
   }
@@ -92,6 +103,7 @@ function getAgentKey(value: string | undefined | null): string {
   if (str.startsWith("stella") || str.startsWith("nandini") || str.startsWith("nandni")) return "nandini";
   if (str.startsWith("kajal")) return "kajal";
   if (str.startsWith("bharti")) return "bharti";
+  if (str.startsWith("shivani")) return "shivani";
   return str;
 }
 
@@ -301,11 +313,15 @@ export function Team() {
       .filter((t) => {
         if (Number(t.is_active ?? 1) !== 1) return false;
         const email = String(t.email || "").trim().toLowerCase();
-        if (email.startsWith("telecaller@") || email.startsWith("support@")) return false;
+        if (email.startsWith("telecaller@") || email === "support@waqtfinance.com") return false;
         return true;
       })
       .map((t) => {
-        const nameKey = getAgentKey(t.name);
+        const cleanEmail = String(t.email || "").trim().toLowerCase();
+        const displayName = cleanEmail === "support@waqtmoney.in"
+          ? "Shivani"
+          : String(t.name || t.username || t.email || "Telecaller").trim();
+        const nameKey = getAgentKey(displayName);
         const emailKey = getAgentKey(t.email);
         const perf = perfByKey.get(nameKey) || perfByKey.get(emailKey);
         const profileExtra = STATIC_PROFILES[nameKey] || STATIC_PROFILES[emailKey] || {};
@@ -314,7 +330,7 @@ export function Team() {
           id: `TM-${t.id}`,
           rawId: Number(t.id),
           tenantSlug: String(t.tenantSlug || "waqtfinance"),
-          name: String(t.name || t.username || t.email || "Telecaller").trim(),
+          name: displayName,
           email: String(t.email || "").trim(),
           role: "Sales & Support Telecaller",
           onDuty: Boolean(Number(t.on_duty ?? t.is_on_duty ?? 0)),

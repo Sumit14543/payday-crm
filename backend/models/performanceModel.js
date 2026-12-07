@@ -19,6 +19,7 @@ const NON_TELECALLER_KEYS = new Set([
   'accountant',
   'telecaller',
   'support',
+  'waqtplaceholder',
   'waqttelecaller',
   'waqtsupporttelecaller',
   'crmuser',
@@ -30,7 +31,18 @@ const NON_TELECALLER_KEYS = new Set([
 
 function getAgentKey(name) {
   if (!name) return '';
-  let str = String(name).trim().toLowerCase();
+  const rawLower = String(name).trim().toLowerCase();
+  if (rawLower === 'support@waqtfinance.com' || rawLower === 'telecaller@waqtfinance.com') {
+    return 'waqtplaceholder';
+  }
+  if (
+    rawLower === 'support@waqtmoney.in' ||
+    rawLower.includes('support telecaller (all leads)') ||
+    rawLower === 'support telecaller'
+  ) {
+    return 'shivani';
+  }
+  let str = rawLower;
   if (str.includes('@')) {
     str = str.split('@')[0];
   }
@@ -40,6 +52,7 @@ function getAgentKey(name) {
   if (str.startsWith('kajal')) return 'kajal';
   if (str.startsWith('bharti')) return 'bharti';
   if (str.startsWith('nandini') || str.startsWith('nandni')) return 'nandini';
+  if (str.startsWith('shivani')) return 'shivani';
   return str;
 }
 
@@ -50,17 +63,16 @@ function isTelecallerName(name) {
 
 function cleanDisplayName(name) {
   if (!name) return 'Unassigned';
-  let str = String(name).trim();
+  const str = String(name).trim();
+  const key = getAgentKey(str);
+  if (key === 'shivani') return 'Shivani';
+  if (key === 'kajal') return 'Kajal';
+  if (key === 'bharti') return 'Bharti Gautam';
+  if (key === 'nandini') return 'Nandini';
   if (str.includes('@')) {
     const userPart = str.split('@')[0];
-    if (/kajal/i.test(userPart)) return 'Kajal';
-    if (/bharti/i.test(userPart)) return 'Bharti Gautam';
-    if (/nandini|stella/i.test(userPart)) return 'Nandini';
     return userPart.charAt(0).toUpperCase() + userPart.slice(1);
   }
-  if (/^stella/i.test(str)) return 'Nandini';
-  if (/^kajal/i.test(str)) return 'Kajal';
-  if (/^bharti/i.test(str)) return 'Bharti Gautam';
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
@@ -374,7 +386,7 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       WHERE role = 'telecaller'
         AND is_active = 1
         AND LOWER(email) NOT LIKE 'telecaller@%'
-        AND LOWER(email) NOT LIKE 'support@%'
+        AND LOWER(email) <> 'support@waqtfinance.com'
     `).catch(() => []),
     fetchDisbursedAttributionRows(dateConditionDisbursement, dateConditionLoan, dateParamsDisbursement),
   ]);
@@ -413,7 +425,8 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
 
   // 1. Register active telecaller staff
   (telecallerUsers || []).forEach(u => {
-    getOrCreateAgent(u.name || u.email);
+    const cleanEmail = String(u.email || '').trim().toLowerCase();
+    getOrCreateAgent(cleanEmail === 'support@waqtmoney.in' ? 'Shivani' : (u.name || u.email));
   });
 
   // 2. Incorporate call logs

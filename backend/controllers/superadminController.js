@@ -902,12 +902,14 @@ async function getTenantTelecallers(req, res) {
           WHERE role = 'telecaller'
             AND is_active = 1
             AND LOWER(email) NOT LIKE 'telecaller@%'
-            AND LOWER(email) NOT LIKE 'support@%'
+            AND LOWER(email) <> 'support@waqtfinance.com'
         `);
         for (const u of users) {
           const mappings = await query('SELECT product_slug FROM user_product_mappings WHERE user_id = ?', [u.id]);
+          const cleanEmail = String(u.email || '').trim().toLowerCase();
           allTelecallers.push({
             ...u,
+            name: cleanEmail === 'support@waqtmoney.in' ? 'Shivani' : u.name,
             products: mappings.map(m => m.product_slug),
             tenantSlug: tenant.slug,
             tenantName: tenant.name
