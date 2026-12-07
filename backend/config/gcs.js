@@ -52,8 +52,28 @@ function getStorageClient() {
   return null;
 }
 
+const CONTENT_TYPES = {
+  '.pdf': 'application/pdf',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.txt': 'text/plain',
+  '.json': 'application/json',
+};
+
+function contentTypeFor(filePath) {
+  return CONTENT_TYPES[path.extname(String(filePath || '')).toLowerCase()] || 'application/octet-stream';
+}
+
 function isGCSConfigured() {
-  return Boolean(ENABLE_GCS_SYNC && getStorageClient());
+  const enabled = ['1', 'true', 'yes', 'on'].includes(
+    String(process.env.ENABLE_GCS_SYNC || '').trim().toLowerCase()
+  );
+  return Boolean(enabled && getStorageClient());
 }
 
 function getBucket(bucketName = BUCKET_NAME) {
@@ -63,7 +83,11 @@ function getBucket(bucketName = BUCKET_NAME) {
 }
 
 function getGCSDestination(relativePath) {
-  const cleanPath = String(relativePath || '').replace(/^\/+/, '').replace(/^uploads\//, '');
+  let cleanPath = String(relativePath || '').trim();
+  if (/^https?:\/\//i.test(cleanPath)) {
+    try { cleanPath = new URL(cleanPath).pathname; } catch {}
+  }
+  cleanPath = cleanPath.replace(/^\/+/, '').replace(/^uploads\//, '');
   const prefix = String(process.env.GCS_PREFIX || GCS_PREFIX || '').replace(/^\/+|\/+$/g, '');
   return prefix ? `${prefix}/${cleanPath}` : cleanPath;
 }
@@ -88,19 +112,7 @@ async function uploadToGCS(localFilePath, destinationRelativePath, options = {})
   }
 
   const destination = getGCSDestination(destinationRelativePath);
-  const ext = path.extname(localFilePath).toLowerCase();
-  const contentTypes = {
-    '.pdf': 'application/pdf',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.png': 'image/png',
-    '.webp': 'image/webp',
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm',
-    '.mov': 'video/quicktime',
-    '.txt': 'text/plain',
-  };
-  const contentType = options.contentType || contentTypes[ext] || 'application/octet-stream';
+  const contentType = options.contentType || contentTypeFor(localFilePath);
 
   try {
     await bucket.upload(localFilePath, {
@@ -167,10 +179,78 @@ async function getSignedUrl(destinationRelativePath, expiresInMinutes = 60, buck
   }
 }
 
+/**
+ * Stream an existing GCS document directly to an Express response.
+ * Returns true if served from GCS, false otherwise.
+ */
+async function streamFromGCS(relativePath, res, options = {}) {
+  const cleanRef = String(relativePath || '').trim();
+  if (!cleanRef || cleanRef.includes('..') || !isGCSConfigured()) return false;
+
+  try {
+    const gcsFile = getGCSFile(cleanRef, options.bucketName || BUCKET_NAME);
+    if (!gcsFile) return false;
+
+    const [exists] = await gcsFile.exists();
+    if (!exists) return false;
+
+    const [metadata] = await gcsFile.getMetadata().catch(() => [{}]);
+    const contentType = options.contentType || metadata.contentType || contentTypeFor(cleanRef);
+    const rawName = path.basename(options.filename || cleanRef.split('?')[0]) || 'document';
+    const safeName = rawName.replace(/[\r\n"]/g, '_');
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+
+    if (res.req?.method === 'HEAD') {
+      res.status(200).end();
+      return true;
+    }
+
+    const stream = gcsFile.createReadStream();
+    stream.on('error', (err) => {
+      console.warn(`[GCS Stream Error] ${cleanRef}:`, err.message);
+      if (!res.headersSent) {
+        res.status(502).json({ success: false, message: 'Unable to stream document from storage.' });
+      } else {
+        res.destroy(err);
+      }
+    });
+    stream.pipe(res);
+    return true;
+  } catch (err) {
+    console.warn(`[GCS Stream Error] ${cleanRef}:`, err.message);
+    return false;
+  }
+}
+
+/**
+ * Download an existing GCS document as a Buffer, or return null if unavailable.
+ */
+async function downloadBufferFromGCS(relativePath, bucketName = BUCKET_NAME) {
+  const cleanRef = String(relativePath || '').trim();
+  if (!cleanRef || cleanRef.includes('..') || !isGCSConfigured()) return null;
+
+  try {
+    const gcsFile = getGCSFile(cleanRef, bucketName);
+    if (!gcsFile) return null;
+
+    const [exists] = await gcsFile.exists();
+    if (!exists) return null;
+
+    const [buffer] = await gcsFile.download();
+    return Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  } catch (err) {
+    console.warn(`[GCS Download Error] ${cleanRef}:`, err.message);
+    return null;
+  }
+}
+
 module.exports = {
   BUCKET_NAME,
   GCS_PREFIX,
   ENABLE_GCS_SYNC,
+  contentTypeFor,
   getStorageClient,
   isGCSConfigured,
   getBucket,
@@ -178,4 +258,6 @@ module.exports = {
   getGCSFile,
   checkGCSFileExists,
   getSignedUrl,
+  streamFromGCS,
+  downloadBufferFromGCS,
 };

@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const sharp = require('sharp');
-const { ensureUploadDir, uploadPath } = require('../config/uploads');
+const { ensureUploadDir, uploadPath, syncUploadedFile } = require('../config/uploads');
 const emailService = require('./emailService');
 const { getActiveBrand } = require('../config/db');
 const { formatSanctionDate } = require('../utils/sanctionDates');
@@ -199,6 +199,26 @@ function agreementSummary(sanction) {
 }
 
 async function generateSanctionPdf(sanction) {
+  // If this sanction already has a stored PDF path in GCS, restore it to a temporary
+  // cache instead of regenerating a new PDF or writing back into uploads/sanctions.
+  if (sanction?.pdfPath) {
+    try {
+      const os = require('os');
+      const gcs = require('../config/gcs');
+      const gcsBuffer = await gcs.downloadBufferFromGCS(sanction.pdfPath);
+      if (gcsBuffer && gcsBuffer.length) {
+        const cacheDir = path.join(os.tmpdir(), 'payday-gcs-cache', 'sanctions');
+        await fs.promises.mkdir(cacheDir, { recursive: true });
+        const safeName = path.basename(String(sanction.pdfPath)).replace(/[^a-z0-9._-]/gi, '_') || 'sanction.pdf';
+        const cachedPath = path.join(cacheDir, safeName);
+        await fs.promises.writeFile(cachedPath, gcsBuffer);
+        return { absolutePath: cachedPath, relativePath: sanction.pdfPath };
+      }
+    } catch (gcsErr) {
+      console.warn('[Sanction PDF] GCS restore fallback failed, regenerating locally:', gcsErr.message);
+    }
+  }
+
   await fs.promises.mkdir(sanctionsDir, { recursive: true });
   const logoPath = await resolveLogoPath();
   const fileName = require('../utils/documentStorage').privateDocumentName(`${sanction.agreementNumber.replace(/[^a-z0-9_-]/gi, '_')}.pdf`);
@@ -286,6 +306,10 @@ async function generateSanctionPdf(sanction) {
     doc.end();
   });
 
+  if (typeof syncUploadedFile === 'function') {
+    syncUploadedFile(absolutePath, relativePath);
+  }
+
   return { absolutePath, relativePath };
 }
 
@@ -366,6 +390,26 @@ function buildSanctionEmailHtml(sanction) {
 
 async function emailSanctionLetter(sanction, pdfAbsolutePath) {
   const msgId = `<sanction-${sanction.agreementNumber.replace(/[^a-z0-9_-]/gi, '_')}@waqtfinance.com>`;
+  let attachment = {
+    filename: `${sanction.agreementNumber}.pdf`,
+    path: pdfAbsolutePath,
+    contentType: 'application/pdf',
+  };
+  if (sanction?.pdfPath && (!pdfAbsolutePath || (typeof fs.existsSync === 'function' && !fs.existsSync(pdfAbsolutePath)))) {
+    try {
+      const gcs = require('../config/gcs');
+      const gcsBuffer = await gcs.downloadBufferFromGCS(sanction.pdfPath);
+      if (gcsBuffer && gcsBuffer.length) {
+        attachment = {
+          filename: `${sanction.agreementNumber}.pdf`,
+          content: gcsBuffer,
+          contentType: 'application/pdf',
+        };
+      }
+    } catch (gcsErr) {
+      console.warn('[Sanction Email] GCS attachment fallback failed:', gcsErr.message);
+    }
+  }
   return emailService.sendMail({
     tenantSlug: sanction.sourceSystem || sanction.source_system,
     to: sanction.emailTo,
@@ -374,13 +418,7 @@ async function emailSanctionLetter(sanction, pdfAbsolutePath) {
     headers: {
       'Message-ID': msgId,
     },
-    attachments: [
-      {
-        filename: `${sanction.agreementNumber}.pdf`,
-        path: pdfAbsolutePath,
-        contentType: 'application/pdf',
-      },
-    ],
+    attachments: [attachment],
   });
 }
 

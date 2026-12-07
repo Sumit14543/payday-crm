@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
-const { ensureUploadDir } = require('../config/uploads');
+const { ensureUploadDir, syncUploadedFile } = require('../config/uploads');
 const { config } = require('../config/env');
 
 const BIFROST_CONSENT_TEXT = 'We confirm and undertake that valid end-user consent has been obtained for fetching CIBIL REPORT using MOBILE NUMBER, and that such consent remains active and unrevoked at the time of this request.';
@@ -443,6 +443,9 @@ async function normalizeDigitapApiResponse(payload, lead = {}) {
         const fullPath = path.join(uploadDir, filename);
         fs.writeFileSync(fullPath, buffer);
         pdfUrl = `/uploads/cibil/${filename}`;
+        if (typeof syncUploadedFile === 'function') {
+          syncUploadedFile(fullPath, pdfUrl);
+        }
       }
     } catch (e) {
       console.error('[CIBIL Service] Failed to save base64 result_pdf:', e.message);
@@ -463,6 +466,9 @@ async function normalizeDigitapApiResponse(payload, lead = {}) {
         targetFilePath: fullPath,
       });
       pdfUrl = `/uploads/cibil/${filename}`;
+      if (typeof syncUploadedFile === 'function') {
+        syncUploadedFile(fullPath, pdfUrl);
+      }
       console.log(`[CIBIL Service] Generated summary PDF from result_json at: ${pdfUrl}`);
     } catch (e) {
       console.error('[CIBIL Service] Failed to generate summary PDF from result_json:', e.message);

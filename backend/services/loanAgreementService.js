@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const sharp = require('sharp');
-const { uploadPath } = require('../config/uploads');
+const { uploadPath, syncUploadedFile } = require('../config/uploads');
 const { privateDocumentName } = require('../utils/documentStorage');
 const { BRAND } = require('./sanctionLetterService');
 const { getActiveBrand } = require('../config/db');
@@ -344,6 +344,10 @@ async function generateLoanAgreementPdf({ lead, sanction, agreement }) {
     addHeaderFooter(doc, logoPath);
     doc.end();
   });
+
+  if (typeof syncUploadedFile === 'function') {
+    syncUploadedFile(absolutePath, relativePath);
+  }
 
   return { absolutePath, relativePath, signatureCoordinates: signerBox };
 }

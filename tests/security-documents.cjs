@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { load, response } = require('./helpers/security-vm.cjs');
+const { load, response, http } = require('./helpers/security-vm.cjs');
 const access = require('../backend/utils/leadAccess');
 const { validateFiles, recognizedType } = require('../backend/utils/uploadContent');
 function documents(rows) {
@@ -57,4 +57,304 @@ test('document byte validation accepts PDF and JPEG and removes disguised HTML b
   const pdfAsJpg = { path: path.join(root, 'pdf-as-jpg.jpeg'), originalname: 'pdf-as-jpg.jpeg', mimetype: 'image/jpeg' }; await fs.writeFile(pdfAsJpg.path, '%PDF-1.4\nSynthetic\n%%EOF');
   await assert.rejects(validateFiles([pdfAsJpg]), error => error.statusCode === 400); await assert.rejects(fs.stat(pdfAsJpg.path), error => error.code === 'ENOENT');
   assert.equal(recognizedType(Buffer.from('arbitrary bytes')), null);
+});
+
+function createPdfKitMock() {
+  const { EventEmitter } = require('node:events');
+  return function PDFDocumentMock() {
+    let targetStream = null;
+    const target = {
+      y: 120,
+      page: { width: 595, height: 842, margins: { top: 55, bottom: 55, left: 55, right: 55 } },
+      pipe(stream) { targetStream = stream; return proxy; },
+      end() { queueMicrotask(() => { if (targetStream) targetStream.emit('finish'); }); },
+      bufferedPageRange() { return { start: 0, count: 1 }; },
+      heightOfString() { return 10; },
+      widthOfString() { return 20; },
+      currentLineHeight() { return 12; },
+      on: EventEmitter.prototype.on,
+    };
+    const proxy = new Proxy(target, {
+      get(obj, prop) {
+        if (prop in obj) return obj[prop];
+        return () => proxy;
+      },
+    });
+    return proxy;
+  };
+}
+
+function createWriteStreamMock() {
+  const { EventEmitter } = require('node:events');
+  return () => {
+    const emitter = new EventEmitter();
+    emitter.write = () => true;
+    emitter.end = () => emitter.emit('finish');
+    return emitter;
+  };
+}
+
+test('sanction, agreement, signed agreement and CIBIL PDFs trigger immediate GCS sync', async () => {
+  const synced = [];
+  const uploadsMock = {
+    ensureUploadDir: (...parts) => path.posix.join('/synthetic/uploads', ...parts),
+    uploadPath: (...parts) => path.posix.join('/synthetic/uploads', ...parts),
+    resolveUploadPath: () => null,
+    syncUploadedFile: (localPath, relativePath) => synced.push({ localPath, relativePath }),
+  };
+  const fsMock = {
+    existsSync: () => false,
+    mkdirSync() {},
+    writeFileSync() {},
+    createWriteStream: createWriteStreamMock(),
+    promises: { mkdir: async () => {}, writeFile: async () => {}, readFile: async () => Buffer.from(''), copyFile: async () => {} },
+  };
+  const pdfkitMock = createPdfKitMock();
+  const sharpMock = () => ({ resize: () => ({ png: () => ({ toFile: async () => {} }) }) });
+
+  const sanctionService = load('backend/services/sanctionLetterService.js', {
+    fs: fsMock,
+    pdfkit: pdfkitMock,
+    sharp: sharpMock,
+    '../config/uploads': uploadsMock,
+    './emailService': {},
+    '../config/db': { getActiveBrand: () => null },
+    '../utils/sanctionDates': { formatSanctionDate: () => '03 Dec 2026' },
+    '../utils/documentStorage': { privateDocumentName: name => `scope-${name}` },
+  });
+  const sanctionResult = await sanctionService.generateSanctionPdf({
+    agreementNumber: 'LNWQTMN900',
+    borrower: 'Synthetic User',
+    principalAmount: 10000,
+    repaymentAmount: 11000,
+    tenureDays: 30,
+  });
+  assert.ok(sanctionResult.relativePath.startsWith('/uploads/sanctions/'));
+
+  const agreementService = load('backend/services/loanAgreementService.js', {
+    fs: fsMock,
+    pdfkit: pdfkitMock,
+    sharp: sharpMock,
+    '../config/uploads': uploadsMock,
+    '../utils/documentStorage': { privateDocumentName: name => `scope-${name}` },
+    './sanctionLetterService': { BRAND: sanctionService.BRAND },
+    '../config/db': { getActiveBrand: () => null },
+    '../utils/sanctionDates': { formatSanctionDate: () => '03 Dec 2026' },
+  });
+  const agreementResult = await agreementService.generateLoanAgreementPdf({
+    lead: { name: 'Synthetic User' },
+    sanction: { agreementNumber: 'LNWQTMN900', borrower: 'Synthetic User', principalAmount: 10000, repaymentAmount: 11000 },
+    agreement: { id: 1 },
+  });
+  assert.ok(agreementResult.relativePath.startsWith('/uploads/agreements/'));
+
+  const agreementController = load('backend/controllers/loanAgreementController.js', {
+    fs: fsMock,
+    '../models/activityModel': { createForLead: async () => {} },
+    '../models/auditModel': { create: async () => {} },
+    '../models/leadModel': { findById: async () => null },
+    '../models/leadStatusModel': {},
+    '../models/sanctionModel': {},
+    '../services/loanAgreementService': {},
+    '../models/loanAgreementModel': {
+      findByProviderDocumentId: async () => ({ id: 1, providerDocumentId: 'DID-1', provider: 'digio', applicationId: 'APP-1', status: 'sent', agreementNumber: 'LNWQTMN900', signerName: 'Synthetic User', signedPdfPath: '' }),
+      markSigned: async (_, value) => ({ id: 1, ...value, status: 'signed' }),
+    },
+    '../services/digioService': {
+      normalizeWebhookPayload: body => body,
+      getDocument: async () => ({ providerDocumentId: 'DID-1', providerStatus: 'completed' }),
+      downloadSignedDocument: async () => Buffer.from('%PDF-1.4\nsynthetic\n%%EOF'),
+    },
+    '../config/uploads': uploadsMock,
+    '../utils/http': http,
+    '../utils/documentStorage': { privateDocumentName: name => `scope-${name}` },
+    '../utils/digioEvidence': { issueEvidence: () => ({ ok: true }) },
+  });
+  await agreementController.receiveDigioWebhook({ body: { providerDocumentId: 'DID-1' } }, response());
+
+  const cibilService = load('backend/services/cibilService.js', {
+    fs: fsMock,
+    pdfkit: pdfkitMock,
+    '../config/uploads': uploadsMock,
+    '../config/env': { config: { cibilProvider: 'digitap' } },
+  });
+  await cibilService.normalizeDigitapApiResponse({
+    result_code: 101,
+    result: { result_pdf: Buffer.from(`%PDF-1.4\n${'x'.repeat(120)}\n%%EOF`).toString('base64') },
+  }, { rawId: 42 });
+  await cibilService.normalizeDigitapApiResponse({
+    result_code: 101,
+    result: { result_json: { parsed_data: { 'B2C-REPORT': { 'REPORT-DATA': { 'STANDARD-DATA': { SCORE: [{ VALUE: 750 }] } } } } } },
+  }, { rawId: 43 });
+
+  assert.equal(synced.length, 5);
+  assert.ok(synced[0].relativePath.startsWith('/uploads/sanctions/'));
+  assert.ok(synced[1].relativePath.startsWith('/uploads/agreements/'));
+  assert.ok(synced[2].relativePath.startsWith('/uploads/agreements/signed/'));
+  assert.ok(synced[3].relativePath.startsWith('/uploads/cibil/'));
+  assert.ok(synced[4].relativePath.startsWith('/uploads/cibil/'));
+});
+
+test('GCS fallback helpers stream, buffer-download, and fail safely on missing or traversal paths', async () => {
+  const { EventEmitter } = require('node:events');
+  const stored = new Map([
+    ['waqtmoney-documents/uploads/sanctions/SN-1.pdf', Buffer.from('%PDF-1.4\nsanction\n%%EOF')],
+  ]);
+  const storageMock = {
+    Storage: function StorageMock() {
+      return {
+        bucket: () => ({
+          file: (dest) => ({
+            exists: async () => [stored.has(dest)],
+            getMetadata: async () => [{ contentType: 'application/pdf' }],
+            download: async () => [stored.get(dest)],
+            createReadStream: () => {
+              const stream = new EventEmitter();
+              stream.pipe = (target) => {
+                target.body = stored.get(dest);
+                queueMicrotask(() => target.emit?.('finish'));
+                return target;
+              };
+              return stream;
+            },
+          }),
+        }),
+      };
+    },
+  };
+  const gcs = load('backend/config/gcs.js', {
+    fs: { existsSync: (p) => String(p).endsWith('gcp-key.json') },
+    '@google-cloud/storage': storageMock,
+    './env': {},
+  }, {
+    process: {
+      env: { ENABLE_GCS_SYNC: 'true', GCS_BUCKET_NAME: 'waqt-finance-loan-documents-prod', GCS_PREFIX: 'waqtmoney-documents/uploads' },
+      cwd: () => '/synthetic',
+    },
+  });
+
+  assert.equal(await gcs.streamFromGCS('/uploads/../secret.pdf', response()), false);
+  assert.equal(await gcs.downloadBufferFromGCS('/uploads/../secret.pdf'), null);
+  assert.equal(await gcs.downloadBufferFromGCS('/uploads/sanctions/missing.pdf'), null);
+
+  const downloaded = await gcs.downloadBufferFromGCS('/uploads/sanctions/SN-1.pdf');
+  assert.equal(downloaded.toString(), '%PDF-1.4\nsanction\n%%EOF');
+
+  const res = response();
+  assert.equal(await gcs.streamFromGCS('/uploads/sanctions/SN-1.pdf', res), true);
+  assert.equal(res.headers['Content-Type'], 'application/pdf');
+  assert.equal(res.body.toString(), '%PDF-1.4\nsanction\n%%EOF');
+
+  const headRes = { ...response(), req: { method: 'HEAD' }, ended: false, end() { this.ended = true; } };
+  assert.equal(await gcs.streamFromGCS('/uploads/sanctions/SN-1.pdf', headRes), true);
+  assert.equal(headRes.ended, true);
+});
+
+test('integration sanction, signed agreement, sanction email/download, and CIBIL analysis fall back to GCS when local files are deleted', async () => {
+  const fsMissing = {
+    existsSync: () => false,
+    mkdirSync() {},
+    promises: { mkdir: async () => {}, writeFile: async () => {}, readFile: async () => Buffer.from('') },
+  };
+  let streamedPath = '';
+  const gcsMock = {
+    streamFromGCS: async (relPath, res, opts = {}) => {
+      streamedPath = relPath;
+      res.setHeader('Content-Type', opts.contentType || 'application/pdf');
+      res.status(200);
+      return true;
+    },
+    downloadBufferFromGCS: async (relPath) => Buffer.from(`%PDF-1.4\n${relPath}\n%%EOF`),
+  };
+
+  // 1. Integration sanction PDF endpoint
+  const integrationController = load('backend/controllers/integrationController.js', {
+    fs: fsMissing,
+    '../utils/financialInput': { moneyInput: Number },
+    '../config/uploads': { resolveUploadPath: () => '/missing/sanction.pdf' },
+    '../config/gcs': gcsMock,
+    '../models/aadhaarReportModel': {},
+    '../models/activityModel': {},
+    '../models/customerModel': {},
+    '../models/integrationLogModel': {},
+    '../models/leadConsentModel': {},
+    '../models/leadModel': {},
+    '../models/leadStatusModel': {},
+    '../models/repaymentModel': {},
+    '../models/sanctionModel': { findLatestBySource: async () => ({ agreementNumber: 'WQTMN101', pdfPath: '/uploads/sanctions/WQTMN101.pdf' }) },
+    '../services/sourceStatusWebhookService': {},
+    '../utils/http': http,
+  });
+  const intRes = response();
+  await integrationController.downloadSourceSanctionPdf({ query: { sourceSystem: 'waqtmoney', sourceLeadId: 'L1' }, integration: {} }, intRes);
+  assert.equal(intRes.statusCode, 200);
+  assert.equal(streamedPath, '/uploads/sanctions/WQTMN101.pdf');
+
+  // 2. Signed loan agreement download endpoint
+  let digioCalled = false;
+  const agreementController = load('backend/controllers/loanAgreementController.js', {
+    fs: fsMissing,
+    '../config/uploads': { resolveUploadPath: () => '/missing/signed.pdf', uploadPath: (...p) => p.join('/'), syncUploadedFile: () => {} },
+    '../config/gcs': gcsMock,
+    '../models/activityModel': {},
+    '../models/auditModel': {},
+    '../models/leadModel': { findById: async () => ({ id: 'APP-1', rawId: 1 }) },
+    '../models/leadStatusModel': {},
+    '../models/loanAgreementModel': {
+      findLatestByLead: async () => ({ id: 1, agreementNumber: 'WQTMN101', signerName: 'User', signedPdfPath: '/uploads/agreements/signed/WQTMN101-signed.pdf', providerDocumentId: 'DID-1' }),
+    },
+    '../models/sanctionModel': {},
+    '../services/digioService': { getDocument: async () => { digioCalled = true; return {}; } },
+    '../services/loanAgreementService': {},
+    '../utils/http': http,
+    '../utils/documentStorage': { privateDocumentName: (n) => n },
+  });
+  const agrRes = response();
+  await agreementController.downloadSignedLoanAgreement({ params: { id: 'APP-1' } }, agrRes);
+  assert.equal(agrRes.statusCode, 200);
+  assert.equal(streamedPath, '/uploads/agreements/signed/WQTMN101-signed.pdf');
+  assert.equal(digioCalled, false);
+
+  // 3. Sanction PDF restore + email attachment fallback
+  let emailedAttachment = null;
+  let writtenCachePath = '';
+  const sanctionService = load('backend/services/sanctionLetterService.js', {
+    fs: { ...fsMissing, promises: { ...fsMissing.promises, writeFile: async (p) => { writtenCachePath = p; } } },
+    pdfkit: createPdfKitMock(),
+    sharp: () => ({ resize: () => ({ png: () => ({ toFile: async () => {} }) }) }),
+    '../config/uploads': { ensureUploadDir: () => '/synthetic', uploadPath: (...p) => p.join('/'), syncUploadedFile: () => {} },
+    '../config/gcs': gcsMock,
+    './emailService': { sendMail: async (opts) => { emailedAttachment = opts.attachments[0]; return { ok: true }; } },
+    '../config/db': { getActiveBrand: () => null },
+    '../utils/sanctionDates': { formatSanctionDate: () => '04 Dec 2026' },
+  });
+  const restored = await sanctionService.generateSanctionPdf({ agreementNumber: 'WQTMN101', pdfPath: '/uploads/sanctions/WQTMN101.pdf' });
+  assert.equal(restored.relativePath, '/uploads/sanctions/WQTMN101.pdf');
+  assert.ok(writtenCachePath.includes('payday-gcs-cache'));
+  await sanctionService.emailSanctionLetter({ agreementNumber: 'WQTMN101', emailTo: 'a@example.invalid', pdfPath: '/uploads/sanctions/WQTMN101.pdf' }, '/missing/WQTMN101.pdf');
+  assert.ok(Buffer.isBuffer(emailedAttachment.content));
+
+  // 4. OpenAI CIBIL PDF analysis fallback
+  const fetchCalls = [];
+  const cibilAnalysis = load('backend/services/openaiCibilAnalysisService.js', {
+    fs: fsMissing,
+    '../config/env': { config: { openai: { apiKey: 'test-key', model: 'gpt-4.1', timeoutMs: 5000 } } },
+    '../config/uploads': { resolveUploadPath: () => '/missing/cibil.pdf' },
+    '../config/gcs': gcsMock,
+  }, {
+    FormData,
+    Blob,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, body: init.body });
+      if (url.endsWith('/files')) return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'file_gcs_123' }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_1', output_text: '{"cibilScore":750,"riskCategory":"Low Risk"}' }) };
+    },
+  });
+  const analysisResult = await cibilAnalysis.analyzeCibilPdf({
+    lead: { name: 'Test User' },
+    report: { pdfUrl: '/uploads/cibil/cibil_1.pdf' },
+  });
+  assert.equal(analysisResult.openaiFileId, 'file_gcs_123');
+  assert.equal(analysisResult.analysis.cibilScore, 750);
+  assert.equal(JSON.parse(fetchCalls[1].body).input[0].content[0].file_id, 'file_gcs_123');
 });

@@ -252,6 +252,7 @@ async function downloadSourceSanctionPdf(req, res) {
   if (!sourceSystem) repaymentPublicError('Missing required field(s): sourceSystem');
   if (!sourceLeadId && !sourceApplicationId) repaymentPublicError('Missing required field(s): sourceLeadId or sourceApplicationId');
 
+  const sanctionModel = require('../models/sanctionModel');
   const sanction = await sanctionModel.findLatestBySource({
     sourceApplicationId,
     sourceLeadId,
@@ -260,10 +261,17 @@ async function downloadSourceSanctionPdf(req, res) {
   if (!sanction || !sanction.pdfPath) return notFound(res, 'Sanction PDF not found.');
 
   const filePath = resolveUploadPath(sanction.pdfPath);
-  if (!filePath || !fs.existsSync(filePath)) return notFound(res, 'Sanction PDF file not found.');
+  const downloadName = `${sanction.agreementNumber || 'sanction-letter'}.pdf`;
+  if (!filePath || !fs.existsSync(filePath)) {
+    const gcs = require('../config/gcs');
+    if (await gcs.streamFromGCS(sanction.pdfPath, res, { contentType: 'application/pdf', filename: downloadName })) {
+      return;
+    }
+    return notFound(res, 'Sanction PDF file not found.');
+  }
 
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${sanction.agreementNumber || 'sanction-letter'}.pdf"`);
+  res.setHeader('Content-Disposition', `inline; filename="${downloadName}"`);
   return res.sendFile(filePath);
 }
 

@@ -58,11 +58,10 @@ async function readJsonResponse(response) {
   }
 }
 
-async function uploadPdf(localPath) {
+async function uploadPdfBuffer(bytes, filename) {
   const body = new FormData();
-  const bytes = await fs.promises.readFile(localPath);
   body.append('purpose', 'user_data');
-  body.append('file', new Blob([bytes], { type: 'application/pdf' }), path.basename(localPath));
+  body.append('file', new Blob([bytes], { type: 'application/pdf' }), filename);
 
   const response = await fetch(`${OPENAI_BASE_URL}/files`, {
     method: 'POST',
@@ -79,6 +78,11 @@ async function uploadPdf(localPath) {
   }
 
   return payload.id;
+}
+
+async function uploadPdf(localPath) {
+  const bytes = await fs.promises.readFile(localPath);
+  return uploadPdfBuffer(bytes, path.basename(localPath));
 }
 
 function extractResponseText(payload) {
@@ -156,9 +160,19 @@ async function analyzeCibilPdf({ lead, report }) {
 
   const localPath = resolveLocalUploadPath(report.pdfUrl);
   let openaiFileId = '';
-  const fileContent = localPath
-    ? { type: 'input_file', file_id: openaiFileId = await uploadPdf(localPath) }
-    : { type: 'input_file', file_url: report.pdfUrl };
+  let fileContent;
+  if (localPath) {
+    fileContent = { type: 'input_file', file_id: openaiFileId = await uploadPdf(localPath) };
+  } else {
+    let gcsBuffer = null;
+    if (String(report.pdfUrl || '').trim().startsWith('/uploads/')) {
+      const gcs = require('../config/gcs');
+      gcsBuffer = await gcs.downloadBufferFromGCS(report.pdfUrl);
+    }
+    fileContent = gcsBuffer && gcsBuffer.length
+      ? { type: 'input_file', file_id: openaiFileId = await uploadPdfBuffer(gcsBuffer, path.basename(report.pdfUrl)) }
+      : { type: 'input_file', file_url: report.pdfUrl };
+  }
 
   const requestBody = {
     model: config.openai.model,

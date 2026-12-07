@@ -1,5 +1,4 @@
 const express = require('express');
-const path = require('path');
 require('./config/env');
 const apiRoutes = require('./routes');
 const cashfreeWebhookController = require('./controllers/cashfreeWebhookController');
@@ -80,35 +79,8 @@ if (UPLOADS_ROOT !== DEFAULT_UPLOADS_ROOT) {
 // GCS Cloud Fallback: If file is deleted from local disk, stream seamlessly from GCS
 app.use('/uploads', async (req, res, next) => {
   const gcs = require('./config/gcs');
-  if (!gcs.isGCSConfigured()) return next();
-
-  try {
-    const uploadRef = `/uploads${req.path}`;
-    const gcsFile = gcs.getGCSFile(uploadRef);
-    if (!gcsFile) return next();
-
-    const [exists] = await gcsFile.exists();
-    if (!exists) return next();
-
-    const [metadata] = await gcsFile.getMetadata().catch(() => [{}]);
-    const ext = path.extname(req.path).toLowerCase();
-    const contentTypes = {
-      '.pdf': 'application/pdf',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.png': 'image/png',
-      '.webp': 'image/webp',
-      '.mp4': 'video/mp4',
-    };
-    const contentType = metadata.contentType || contentTypes[ext] || 'application/octet-stream';
-
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Disposition', `inline; filename="${path.basename(req.path)}"`);
-    return gcsFile.createReadStream().pipe(res);
-  } catch (err) {
-    console.warn(`[GCS Fallback Error] ${req.path}:`, err.message);
-    return next();
-  }
+  if (await gcs.streamFromGCS(`/uploads${req.path}`, res)) return;
+  return next();
 });
 
 

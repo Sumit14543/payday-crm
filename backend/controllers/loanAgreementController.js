@@ -8,7 +8,7 @@ const loanAgreementModel = require('../models/loanAgreementModel');
 const sanctionModel = require('../models/sanctionModel');
 const digioService = require('../services/digioService');
 const loanAgreementService = require('../services/loanAgreementService');
-const { resolveUploadPath: resolveConfiguredUploadPath, uploadPath } = require('../config/uploads');
+const { resolveUploadPath: resolveConfiguredUploadPath, uploadPath, syncUploadedFile } = require('../config/uploads');
 const { notFound, success } = require('../utils/http');
 const { privateDocumentName } = require('../utils/documentStorage');
 
@@ -200,8 +200,12 @@ async function saveSignedPdfBuffer(agreement, fileBuffer) {
   await fs.promises.mkdir(signedDir, { recursive: true });
   const fileName = privateDocumentName(signedAgreementFileName(agreement));
   const absolutePath = path.join(signedDir, fileName);
+  const relativePath = `/uploads/agreements/signed/${fileName}`;
   await fs.promises.writeFile(absolutePath, fileBuffer);
-  return `/uploads/agreements/signed/${fileName}`;
+  if (typeof syncUploadedFile === 'function') {
+    syncUploadedFile(absolutePath, relativePath);
+  }
+  return relativePath;
 }
 
 async function fetchAndSaveSignedPdf(agreement, providerStatus = {}) {
@@ -361,6 +365,16 @@ async function downloadSignedLoanAgreement(req, res) {
   const existingSignedPath = resolveUploadPath(agreement.signedPdfPath);
   if (existingSignedPath && fs.existsSync(existingSignedPath)) {
     return sendPdfFile(res, existingSignedPath, downloadName);
+  }
+
+  if (agreement.signedPdfPath) {
+    const gcs = require('../config/gcs');
+    if (await gcs.streamFromGCS(agreement.signedPdfPath, res, {
+      contentType: 'application/pdf',
+      filename: downloadName,
+    })) {
+      return;
+    }
   }
 
   if (!agreement.providerDocumentId) {
