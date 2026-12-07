@@ -151,3 +151,115 @@ test('getTelecallerPerformance attributes disbursed loans and amounts per teleca
   assert.ok(String(res.body).includes('DAILY_DISBURSEMENTS'));
   assert.ok(String(res.body).includes('"2026-12-06","Bharti Gautam",Telecaller,2,30000,26460'));
 });
+
+test('getTelecallerPerformance supports period=all and loans-table fallback without lead_accounting_payments', async () => {
+  const queries = [];
+
+  async function mockQuery(sql, params = []) {
+    queries.push({ sql, params });
+    if (sql.includes('FROM crm_users')) {
+      return [{ name: 'Bharti Gautam', email: 'bharti@waqtfinance.com' }];
+    }
+    if (sql.includes('FROM lead_accounting_payments lap')) return [];
+    if (sql.includes('FROM loans l')) {
+      return [
+        { loanId: 'LNWQTMN08001', customerId: 'CUS9001', principal: 25000, startDate: '2026-11-15', disbursedAt: '2026-11-15 10:00:00' },
+      ];
+    }
+    if (sql.includes('FROM loan_repayment_schedule')) {
+      return [{ loanId: 'LNWQTMN08001', leadId: '9001' }];
+    }
+    if (sql.includes('FROM loan_applications WHERE id IN')) {
+      return [{ id: 9001, applicationId: 'WAQT-MN-PD-009001', leadProceededBy: 'Bharti Gautam', assignedTo: 'Bharti Gautam', isReloan: 0, loanAmount: 25000 }];
+    }
+    return [];
+  }
+
+  const performanceModel = load('backend/models/performanceModel.js', {
+    '../config/db': { query: mockQuery },
+    '../utils/sanctionDates': require('../backend/utils/sanctionDates'),
+  });
+
+  const result = await performanceModel.getTelecallerPerformance({ period: 'all' });
+  assert.equal(result.period, 'all');
+  assert.equal(result.summary.totalDisbursedLoans, 1);
+  assert.equal(result.summary.totalDisbursedPrincipal, 25000);
+  assert.equal(result.telecallers.length, 1);
+  assert.equal(result.telecallers[0].actor, 'Bharti Gautam');
+  assert.equal(result.telecallers[0].disbursedLoans, 1);
+  assert.ok(queries.some((q) => q.sql.includes('1 = 1')), 'Expected period=all to bypass 30-day window');
+});
+
+test('getCreditManagerPerformance uses schema-valid columns and computes real SLA mins', async () => {
+  const queries = [];
+
+  async function mockQuery(sql) {
+    queries.push(sql);
+    if (sql.includes('FROM lead_cam_sheets')) {
+      return [{ managerName: 'Shruti Singh', camCount: 10, avgApprovedAmount: 18500 }];
+    }
+    if (sql.includes('FROM lead_sanctions') && sql.includes('GROUP BY created_by')) {
+      return [{ managerName: 'Shruti Singh', sanctionCount: 8, approvedSanctions: 7, rejectedSanctions: 1 }];
+    }
+    if (sql.includes('FROM lead_credit_handoffs')) {
+      return [{ managerName: 'Shruti Singh', reviewedCount: 9, approvedCount: 7, rejectedCount: 2, avgProcessingMins: 24 }];
+    }
+    if (sql.includes('FROM audit_logs')) return [];
+    if (sql.includes('FROM lead_sanctions') && sql.includes('GROUP BY customer_decision_notes')) {
+      return [{ reason: 'Low CIBIL score', count: 2 }];
+    }
+    return [];
+  }
+
+  const performanceModel = load('backend/models/performanceModel.js', {
+    '../config/db': { query: mockQuery },
+    '../utils/sanctionDates': require('../backend/utils/sanctionDates'),
+  });
+
+  const result = await performanceModel.getCreditManagerPerformance({ period: 'all' });
+
+  const joinedSql = queries.join('\n');
+  assert.ok(!joinedSql.includes('eligibility_amount'), 'Must not query non-existent eligibility_amount column');
+  assert.ok(!/\bnotes\b/.test(joinedSql), 'Must query customer_decision_notes rather than non-existent notes column');
+  assert.ok(joinedSql.includes('approved_amount'), 'Expected schema-valid approved_amount column');
+  assert.ok(joinedSql.includes('customer_decision_notes'), 'Expected schema-valid customer_decision_notes column');
+
+  assert.equal(result.summary.activeCreditManagersCount, 1);
+  assert.equal(result.summary.avgSlaMins, 24);
+  assert.equal(result.creditManagers[0].managerName, 'Shruti Singh');
+  assert.equal(result.creditManagers[0].avgApprovedAmount, 18500);
+  assert.equal(result.creditManagers[0].avgProcessingMins, 24);
+  assert.deepEqual({ ...result.rejectionReasons[0] }, { reason: 'Low CIBIL score', count: 2 });
+});
+
+test('getBottlenecksAndSlaAlerts uses schema-valid loan_applications columns', async () => {
+  const queries = [];
+
+  async function mockQuery(sql) {
+    queries.push(sql);
+    if (sql.includes('LEFT JOIN lead_call_logs lcl')) {
+      return [{ id: 'WAQT-MN-PD-007342', name: 'JAY PANCHAL', phone: '9624791595', status: 'new', assignedTo: 'Kajal', uncontactedMins: 45 }];
+    }
+    if (sql.includes("LOWER(TRIM(la.status)) IN ('send_to_credit', 'review')")) {
+      return [{ id: 'WAQT-MN-PD-007343', name: 'ROHIT SHARMA', phone: '9999999999', loanAmount: 20000, assignedTo: 'Shruti Singh', status: 'send_to_credit', pendingMins: 150 }];
+    }
+    return [];
+  }
+
+  const performanceModel = load('backend/models/performanceModel.js', {
+    '../config/db': { query: mockQuery },
+    '../utils/sanctionDates': require('../backend/utils/sanctionDates'),
+  });
+
+  const result = await performanceModel.getBottlenecksAndSlaAlerts();
+  const joinedSql = queries.join('\n');
+  assert.ok(!joinedSql.includes('la.name'), 'Must not query non-existent la.name');
+  assert.ok(!joinedSql.includes('la.phone'), 'Must not query non-existent la.phone');
+  assert.ok(!joinedSql.includes('la.raw_id'), 'Must not query non-existent la.raw_id');
+  assert.ok(joinedSql.includes('la.full_name') && joinedSql.includes('la.mobile'));
+
+  assert.equal(result.uncontactedCount, 1);
+  assert.equal(result.pendingCreditCount, 1);
+  assert.equal(result.uncontactedLeads[0].name, 'JAY PANCHAL');
+  assert.equal(result.pendingCreditReviews[0].loanAmount, 20000);
+});

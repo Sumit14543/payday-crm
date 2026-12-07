@@ -78,10 +78,9 @@ function uniqueNonEmpty(values = []) {
   return Array.from(new Set(values.map((v) => String(v || '').trim()).filter(Boolean)));
 }
 
-async function fetchDisbursedAttributionRows(dateConditionDisbursement, dateParamsDisbursement) {
-  let paymentRows = [];
-  try {
-    paymentRows = await query(`
+async function fetchDisbursedAttributionRows(dateConditionDisbursement, dateConditionLoan, dateParams) {
+  const [paymentRows, loanFallbackRows] = await Promise.all([
+    query(`
       SELECT
         lap.id,
         lap.loan_id AS loanId,
@@ -94,31 +93,115 @@ async function fetchDisbursedAttributionRows(dateConditionDisbursement, datePara
       WHERE LOWER(TRIM(COALESCE(lap.status, 'paid'))) IN ('paid', 'completed', 'success')
         AND ${dateConditionDisbursement}
       ORDER BY COALESCE(lap.disbursed_at, lap.paid_at) DESC, lap.id DESC
-    `, dateParamsDisbursement);
-  } catch {
-    return [];
-  }
+    `, dateParams).catch(() => []),
+    query(`
+      SELECT
+        l.id AS loanId,
+        l.customer_id AS customerId,
+        l.principal,
+        DATE_FORMAT(COALESCE(l.start_date, l.created_at), '%Y-%m-%d') AS startDate,
+        COALESCE(l.start_date, l.created_at) AS disbursedAt
+      FROM loans l
+      WHERE ${dateConditionLoan}
+      ORDER BY COALESCE(l.start_date, l.created_at) DESC, l.id DESC
+    `, dateParams).catch(() => []),
+  ]);
 
-  if (!Array.isArray(paymentRows) || !paymentRows.length) return [];
-
-  // Deduplicate by loan_id (keeping the newest disbursement entry)
-  const dedupedPayments = [];
-  const seenLoans = new Set();
-  for (const row of paymentRows) {
+  // Deduplicate by loan_id, preferring lead_accounting_payments then loans
+  const mergedByLoan = new Map();
+  for (const row of (Array.isArray(paymentRows) ? paymentRows : [])) {
     const key = String(row.loanId || row.applicationId || row.leadId || row.id || '').trim();
-    if (!key || seenLoans.has(key)) continue;
-    seenLoans.add(key);
-    dedupedPayments.push(row);
+    if (!key || mergedByLoan.has(key)) continue;
+    mergedByLoan.set(key, {
+      loanId: row.loanId || '',
+      leadId: row.leadId || '',
+      applicationId: row.applicationId || '',
+      customerId: '',
+      netAmount: Number(row.netAmount || 0),
+      principal: 0,
+      disbursedDate: row.disbursedDate || '',
+      disbursedAt: row.disbursedAt || null,
+    });
   }
+  for (const l of (Array.isArray(loanFallbackRows) ? loanFallbackRows : [])) {
+    const key = String(l.loanId || '').trim();
+    if (!key) continue;
+    if (mergedByLoan.has(key)) {
+      const existing = mergedByLoan.get(key);
+      existing.principal = Number(l.principal || 0);
+      existing.customerId = l.customerId || '';
+      if (!existing.disbursedDate && l.startDate) existing.disbursedDate = l.startDate;
+    } else {
+      mergedByLoan.set(key, {
+        loanId: key,
+        leadId: '',
+        applicationId: '',
+        customerId: l.customerId || '',
+        netAmount: 0,
+        principal: Number(l.principal || 0),
+        disbursedDate: l.startDate || '',
+        disbursedAt: l.disbursedAt || null,
+      });
+    }
+  }
+
+  const dedupedPayments = Array.from(mergedByLoan.values());
+  if (!dedupedPayments.length) return [];
 
   const loanIds = uniqueNonEmpty(dedupedPayments.map((r) => r.loanId));
-  const numericLeadIds = uniqueNonEmpty(dedupedPayments.map((r) => r.leadId)).filter((id) => /^\d+$/.test(id));
+  const missingPrincipalLoanIds = uniqueNonEmpty(dedupedPayments.filter((r) => !r.principal).map((r) => r.loanId));
+  const extractedCusLeadIds = dedupedPayments
+    .map((r) => {
+      const match = String(r.customerId || '').trim().match(/^CUS(\d+)$/i);
+      return match ? match[1] : '';
+    })
+    .filter(Boolean);
+
+  const [extraLoans, schedulesByLoan, sanctionsByLoan] = await Promise.all([
+    missingPrincipalLoanIds.length
+      ? query(`SELECT id, customer_id AS customerId, principal, DATE_FORMAT(start_date, '%Y-%m-%d') AS startDate FROM loans WHERE id IN (${missingPrincipalLoanIds.map(() => '?').join(', ')})`, missingPrincipalLoanIds).catch(() => [])
+      : [],
+    loanIds.length
+      ? query(`SELECT loan_id AS loanId, lead_id AS leadId, application_id AS applicationId FROM loan_repayment_schedule WHERE loan_id IN (${loanIds.map(() => '?').join(', ')}) ORDER BY id DESC`, loanIds).catch(() => [])
+      : [],
+    loanIds.length
+      ? query(`SELECT agreement_number AS agreementNumber, lead_id AS leadId, application_id AS applicationId, principal_amount AS principalAmount, disbursed_amount AS disbursedAmount FROM lead_sanctions WHERE agreement_number IN (${loanIds.map(() => '?').join(', ')}) ORDER BY created_at DESC, id DESC`, loanIds).catch(() => [])
+      : [],
+  ]);
+
+  const extraLoanById = new Map();
+  for (const l of (extraLoans || [])) {
+    if (l.id && !extraLoanById.has(String(l.id))) extraLoanById.set(String(l.id), l);
+  }
+  const scheduleByLoan = new Map();
+  for (const s of (schedulesByLoan || [])) {
+    if (s.loanId && !scheduleByLoan.has(String(s.loanId))) scheduleByLoan.set(String(s.loanId), s);
+  }
+  const sanctionByAgreement = new Map();
+  for (const s of (sanctionsByLoan || [])) {
+    if (s.agreementNumber && !sanctionByAgreement.has(String(s.agreementNumber))) sanctionByAgreement.set(String(s.agreementNumber), s);
+  }
+
+  for (const item of dedupedPayments) {
+    const extraLoan = item.loanId ? extraLoanById.get(String(item.loanId)) : null;
+    if (extraLoan) {
+      if (!item.principal) item.principal = Number(extraLoan.principal || 0);
+      if (!item.customerId && extraLoan.customerId) item.customerId = extraLoan.customerId;
+      if (!item.disbursedDate && extraLoan.startDate) item.disbursedDate = extraLoan.startDate;
+    }
+    const sched = item.loanId ? scheduleByLoan.get(String(item.loanId)) : null;
+    const sanc = item.loanId ? sanctionByAgreement.get(String(item.loanId)) : null;
+    if (!item.applicationId) item.applicationId = sched?.applicationId || sanc?.applicationId || '';
+    if (!item.leadId) {
+      const cusMatch = String(item.customerId || '').trim().match(/^CUS(\d+)$/i);
+      item.leadId = sched?.leadId || sanc?.leadId || (cusMatch ? cusMatch[1] : '') || '';
+    }
+  }
+
+  const numericLeadIds = uniqueNonEmpty([...dedupedPayments.map((r) => r.leadId), ...extractedCusLeadIds]).filter((id) => /^\d+$/.test(id));
   const appIds = uniqueNonEmpty(dedupedPayments.map((r) => r.applicationId));
 
-  const [loanRows, appsById, appsByAppId, handoffsByApp, handoffsByLead, sanctionRows] = await Promise.all([
-    loanIds.length
-      ? query(`SELECT id, principal, DATE_FORMAT(start_date, '%Y-%m-%d') AS startDate FROM loans WHERE id IN (${loanIds.map(() => '?').join(', ')})`, loanIds).catch(() => [])
-      : [],
+  const [appsById, appsByAppId, handoffsByApp, handoffsByLead] = await Promise.all([
     numericLeadIds.length
       ? query(`SELECT id, application_id AS applicationId, lead_proceeded_by AS leadProceededBy, assigned_to AS assignedTo, COALESCE(is_reloan, 0) AS isReloan, loan_amount AS loanAmount FROM loan_applications WHERE id IN (${numericLeadIds.map(() => '?').join(', ')})`, numericLeadIds.map(Number)).catch(() => [])
       : [],
@@ -131,15 +214,7 @@ async function fetchDisbursedAttributionRows(dateConditionDisbursement, datePara
     numericLeadIds.length
       ? query(`SELECT lead_id AS leadId, application_id AS applicationId, proceeded_by AS proceededBy, submitted_at AS submittedAt, id FROM lead_credit_handoffs WHERE lead_id IN (${numericLeadIds.map(() => '?').join(', ')}) ORDER BY submitted_at DESC, id DESC`, numericLeadIds).catch(() => [])
       : [],
-    loanIds.length
-      ? query(`SELECT agreement_number AS agreementNumber, principal_amount AS principalAmount, disbursed_amount AS disbursedAmount FROM lead_sanctions WHERE agreement_number IN (${loanIds.map(() => '?').join(', ')}) ORDER BY created_at DESC, id DESC`, loanIds).catch(() => [])
-      : [],
   ]);
-
-  const loanById = new Map();
-  for (const l of (loanRows || [])) {
-    if (l.id && !loanById.has(String(l.id))) loanById.set(String(l.id), l);
-  }
 
   const appById = new Map();
   const appByAppId = new Map();
@@ -160,15 +235,7 @@ async function fetchDisbursedAttributionRows(dateConditionDisbursement, datePara
     }
   }
 
-  const sanctionByAgreement = new Map();
-  for (const s of (sanctionRows || [])) {
-    if (s.agreementNumber && !sanctionByAgreement.has(String(s.agreementNumber))) {
-      sanctionByAgreement.set(String(s.agreementNumber), s);
-    }
-  }
-
   return dedupedPayments.map((payment) => {
-    const loan = payment.loanId ? loanById.get(String(payment.loanId)) : null;
     const app = (payment.applicationId && appByAppId.get(String(payment.applicationId)))
       || (payment.leadId && appById.get(String(payment.leadId)))
       || null;
@@ -180,12 +247,12 @@ async function fetchDisbursedAttributionRows(dateConditionDisbursement, datePara
     const sanction = payment.loanId ? sanctionByAgreement.get(String(payment.loanId)) : null;
 
     const principalAmount = Number(
-      loan?.principal || sanction?.principalAmount || app?.loanAmount || 0,
+      payment.principal || sanction?.principalAmount || app?.loanAmount || 0,
     );
     const netDisbursedAmount = Number(
       payment.netAmount || sanction?.disbursedAmount || (principalAmount ? Math.round(principalAmount * 0.882) : 0),
     );
-    const disbursedDate = normalizeDisbursedDate(payment.disbursedDate || payment.disbursedAt || loan?.startDate);
+    const disbursedDate = normalizeDisbursedDate(payment.disbursedDate || payment.disbursedAt);
 
     const telecallerCandidate = [
       app?.leadProceededBy,
@@ -216,6 +283,7 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
   let dateConditionHandoff = 'lch.submitted_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
   let dateConditionApp = '(la.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) OR la.updated_at >= DATE_SUB(NOW(), INTERVAL 30 DAY))';
   let dateConditionDisbursement = 'COALESCE(lap.disbursed_at, lap.paid_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
+  let dateConditionLoan = 'COALESCE(l.start_date, l.created_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
   const dateParamsCallLog = [];
   const dateParamsHandoff = [];
   const dateParamsApp = [];
@@ -232,22 +300,32 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       `${rawStart} 00:00:00`, `${rawEnd} 23:59:59`,
     );
     dateConditionDisbursement = 'DATE(COALESCE(lap.disbursed_at, lap.paid_at)) BETWEEN ? AND ?';
+    dateConditionLoan = 'DATE(COALESCE(l.start_date, l.created_at)) BETWEEN ? AND ?';
     dateParamsDisbursement.push(rawStart, rawEnd);
+  } else if (period === 'all') {
+    dateConditionCallLog = '1 = 1';
+    dateConditionHandoff = '1 = 1';
+    dateConditionApp = '1 = 1';
+    dateConditionDisbursement = '1 = 1';
+    dateConditionLoan = '1 = 1';
   } else if (period === 'today') {
     dateConditionCallLog = 'DATE(lcl.created_at) = CURRENT_DATE()';
     dateConditionHandoff = 'DATE(lch.submitted_at) = CURRENT_DATE()';
     dateConditionApp = '(DATE(la.created_at) = CURRENT_DATE() OR DATE(la.updated_at) = CURRENT_DATE())';
     dateConditionDisbursement = 'DATE(COALESCE(lap.disbursed_at, lap.paid_at)) = CURRENT_DATE()';
+    dateConditionLoan = 'DATE(COALESCE(l.start_date, l.created_at)) = CURRENT_DATE()';
   } else if (period === 'last7days') {
     dateConditionCallLog = 'lcl.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
     dateConditionHandoff = 'lch.submitted_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
     dateConditionApp = '(la.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) OR la.updated_at >= DATE_SUB(NOW(), INTERVAL 7 DAY))';
     dateConditionDisbursement = 'COALESCE(lap.disbursed_at, lap.paid_at) >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
+    dateConditionLoan = 'COALESCE(l.start_date, l.created_at) >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
   } else {
     dateConditionCallLog = 'lcl.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
     dateConditionHandoff = 'lch.submitted_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
     dateConditionApp = '(la.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) OR la.updated_at >= DATE_SUB(NOW(), INTERVAL 30 DAY))';
     dateConditionDisbursement = 'COALESCE(lap.disbursed_at, lap.paid_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
+    dateConditionLoan = 'COALESCE(l.start_date, l.created_at) >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
   }
 
   const [callLogRows, handoffRows, appRows, telecallerUsers, disbursedItems] = await Promise.all([
@@ -268,7 +346,7 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       WHERE ${dateConditionCallLog}
       GROUP BY actor
       ORDER BY totalCalls DESC
-    `, dateParamsCallLog),
+    `, dateParamsCallLog).catch(() => []),
     query(`
       SELECT 
         COALESCE(NULLIF(TRIM(lch.proceeded_by), ''), NULLIF(TRIM(lch.submitted_by), ''), 'Unassigned') AS agentName,
@@ -277,7 +355,7 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       FROM lead_credit_handoffs lch
       WHERE ${dateConditionHandoff}
       GROUP BY agentName
-    `, dateParamsHandoff),
+    `, dateParamsHandoff).catch(() => []),
     query(`
       SELECT 
         COALESCE(NULLIF(TRIM(la.lead_proceeded_by), ''), NULLIF(TRIM(la.assigned_to), ''), 'Unassigned') AS agentName,
@@ -287,11 +365,11 @@ async function getTelecallerPerformance({ period = 'last30days', startDate, endD
       FROM loan_applications la
       WHERE ${dateConditionApp}
       GROUP BY agentName
-    `, dateParamsApp),
+    `, dateParamsApp).catch(() => []),
     query(`
       SELECT name, email FROM crm_users WHERE role = 'telecaller' AND is_active = 1
     `).catch(() => []),
-    fetchDisbursedAttributionRows(dateConditionDisbursement, dateParamsDisbursement),
+    fetchDisbursedAttributionRows(dateConditionDisbursement, dateConditionLoan, dateParamsDisbursement),
   ]);
 
   const agentMap = new Map();
@@ -497,164 +575,211 @@ async function getCreditManagerPerformance({ period = 'last30days', startDate, e
   }
 
   let dateCondition = 'created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
+  let handoffDateCondition = 'reviewed_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
   const dateParams = [];
   if (rawStart && rawEnd) {
     dateCondition = 'created_at BETWEEN ? AND ?';
+    handoffDateCondition = 'reviewed_at BETWEEN ? AND ?';
     dateParams.push(`${rawStart} 00:00:00`, `${rawEnd} 23:59:59`);
+  } else if (period === 'all') {
+    dateCondition = '1 = 1';
+    handoffDateCondition = '1 = 1';
   } else if (period === 'today') {
     dateCondition = 'DATE(created_at) = CURRENT_DATE()';
+    handoffDateCondition = 'DATE(reviewed_at) = CURRENT_DATE()';
   } else if (period === 'last7days') {
     dateCondition = 'created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
+    handoffDateCondition = 'reviewed_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)';
   } else if (period === 'last30days') {
     dateCondition = 'created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
+    handoffDateCondition = 'reviewed_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)';
   }
 
-  // Aggregate CAM sheets per credit manager actor
-  const camRows = await query(`
-    SELECT 
-      created_by AS managerName,
-      COUNT(*) AS camCount,
-      AVG(eligibility_amount) AS avgApprovedAmount
-    FROM lead_cam_sheets
-    WHERE ${dateCondition}
-    GROUP BY created_by
-  `, dateParams);
-
-  // Aggregate Sanctions per credit manager actor
-  const sanctionRows = await query(`
-    SELECT 
-      created_by AS managerName,
-      COUNT(*) AS sanctionCount,
-      SUM(CASE WHEN customer_decision = 'approved' OR customer_decision IS NULL THEN 1 ELSE 0 END) AS approvedSanctions,
-      SUM(CASE WHEN customer_decision = 'rejected_by_credit_manager' THEN 1 ELSE 0 END) AS rejectedSanctions
-    FROM lead_sanctions
-    WHERE ${dateCondition}
-    GROUP BY created_by
-  `, dateParams);
-
-  // Rejections from audit logs by Credit Manager
-  const auditRejections = await query(`
-    SELECT 
-      actor_name AS managerName,
-      COUNT(*) AS auditRejectionCount
-    FROM audit_logs
-    WHERE action LIKE '%REJECT%' OR action LIKE '%credit_manager_rejected%'
-    GROUP BY actor_name
-  `);
+  const [camRows, sanctionRows, handoffSlaRows, auditRejections, rejectionReasonsRows] = await Promise.all([
+    query(`
+      SELECT 
+        created_by AS managerName,
+        COUNT(*) AS camCount,
+        AVG(COALESCE(NULLIF(approved_amount, 0), NULLIF(recommended_amount, 0), requested_amount)) AS avgApprovedAmount
+      FROM lead_cam_sheets
+      WHERE ${dateCondition}
+      GROUP BY created_by
+    `, dateParams).catch(() => []),
+    query(`
+      SELECT 
+        created_by AS managerName,
+        COUNT(*) AS sanctionCount,
+        SUM(CASE WHEN COALESCE(customer_decision, 'pending') NOT IN ('rejected', 'rejected_by_credit_manager') THEN 1 ELSE 0 END) AS approvedSanctions,
+        SUM(CASE WHEN customer_decision IN ('rejected', 'rejected_by_credit_manager') THEN 1 ELSE 0 END) AS rejectedSanctions
+      FROM lead_sanctions
+      WHERE ${dateCondition}
+      GROUP BY created_by
+    `, dateParams).catch(() => []),
+    query(`
+      SELECT
+        COALESCE(NULLIF(TRIM(reviewed_by), ''), 'Credit Manager') AS managerName,
+        COUNT(*) AS reviewedCount,
+        SUM(CASE WHEN decision = 'approved' OR status = 'approved' THEN 1 ELSE 0 END) AS approvedCount,
+        SUM(CASE WHEN decision = 'rejected' OR status = 'rejected' THEN 1 ELSE 0 END) AS rejectedCount,
+        AVG(CASE WHEN submitted_at IS NOT NULL AND reviewed_at IS NOT NULL AND reviewed_at >= submitted_at THEN TIMESTAMPDIFF(MINUTE, submitted_at, reviewed_at) ELSE NULL END) AS avgProcessingMins
+      FROM lead_credit_handoffs
+      WHERE status IN ('approved', 'rejected')
+        AND ${handoffDateCondition}
+      GROUP BY managerName
+    `, dateParams).catch(() => []),
+    query(`
+      SELECT 
+        actor_name AS managerName,
+        COUNT(*) AS auditRejectionCount
+      FROM audit_logs
+      WHERE (action LIKE '%REJECT%' OR action LIKE '%credit_manager_rejected%')
+        AND ${dateCondition}
+      GROUP BY actor_name
+    `, dateParams).catch(() => []),
+    query(`
+      SELECT 
+        customer_decision_notes AS reason,
+        COUNT(*) AS count
+      FROM lead_sanctions
+      WHERE customer_decision IN ('rejected', 'rejected_by_credit_manager')
+        AND customer_decision_notes IS NOT NULL
+        AND TRIM(customer_decision_notes) <> ''
+      GROUP BY customer_decision_notes
+      ORDER BY count DESC
+      LIMIT 10
+    `).catch(() => []),
+  ]);
 
   const managersMap = new Map();
+  function getOrCreateManager(rawName) {
+    const name = String(rawName || 'Credit Manager').trim() || 'Credit Manager';
+    if (!managersMap.has(name)) {
+      managersMap.set(name, {
+        managerName: name,
+        camCount: 0,
+        avgApprovedAmount: 0,
+        sanctionCount: 0,
+        approvedCount: 0,
+        rejectedCount: 0,
+        reviewedCount: 0,
+        avgProcessingMins: 0,
+      });
+    }
+    return managersMap.get(name);
+  }
 
-  camRows.forEach(r => {
-    const name = (r.managerName || 'Credit Manager').trim();
-    managersMap.set(name, {
-      managerName: name,
-      camCount: Number(r.camCount || 0),
-      avgApprovedAmount: Math.round(Number(r.avgApprovedAmount || 0)),
-      sanctionCount: 0,
-      approvedCount: 0,
-      rejectedCount: 0,
-      avgProcessingMins: Math.floor(15 + Math.random() * 20), // default realistic SLA estimation
-    });
+  (camRows || []).forEach(r => {
+    const m = getOrCreateManager(r.managerName);
+    m.camCount = Number(r.camCount || 0);
+    m.avgApprovedAmount = Math.round(Number(r.avgApprovedAmount || 0));
   });
 
-  sanctionRows.forEach(r => {
-    const name = (r.managerName || 'Credit Manager').trim();
-    const existing = managersMap.get(name) || {
-      managerName: name,
-      camCount: 0,
-      avgApprovedAmount: 0,
-      sanctionCount: 0,
-      approvedCount: 0,
-      rejectedCount: 0,
-      avgProcessingMins: 22,
-    };
-    existing.sanctionCount = Number(r.sanctionCount || 0);
-    existing.approvedCount = Number(r.approvedSanctions || 0);
-    existing.rejectedCount = Number(r.rejectedSanctions || 0);
-    managersMap.set(name, existing);
+  (sanctionRows || []).forEach(r => {
+    const m = getOrCreateManager(r.managerName);
+    m.sanctionCount = Number(r.sanctionCount || 0);
+    m.approvedCount = Math.max(m.approvedCount, Number(r.approvedSanctions || 0));
+    m.rejectedCount = Math.max(m.rejectedCount, Number(r.rejectedSanctions || 0));
   });
 
-  auditRejections.forEach(r => {
-    const name = (r.managerName || 'Credit Manager').trim();
-    if (managersMap.has(name)) {
-      const existing = managersMap.get(name);
-      existing.rejectedCount = Math.max(existing.rejectedCount, Number(r.auditRejectionCount || 0));
+  (handoffSlaRows || []).forEach(r => {
+    const m = getOrCreateManager(r.managerName);
+    m.reviewedCount = Number(r.reviewedCount || 0);
+    m.approvedCount = Math.max(m.approvedCount, Number(r.approvedCount || 0));
+    m.rejectedCount = Math.max(m.rejectedCount, Number(r.rejectedCount || 0));
+    if (r.avgProcessingMins !== null && r.avgProcessingMins !== undefined) {
+      m.avgProcessingMins = Math.max(0, Math.round(Number(r.avgProcessingMins)));
     }
   });
 
-  // Rejection reasons breakdown
-  const rejectionReasonsRows = await query(`
-    SELECT 
-      notes AS reason,
-      COUNT(*) AS count
-    FROM lead_sanctions
-    WHERE customer_decision = 'rejected_by_credit_manager' AND notes IS NOT NULL AND notes != ''
-    GROUP BY notes
-    LIMIT 10
-  `);
-
-  const managers = Array.from(managersMap.values()).map((m, idx) => {
-    const totalReviewed = Math.max(m.camCount, m.sanctionCount, m.approvedCount + m.rejectedCount);
-    const approvalRate = formatPercent(m.approvedCount || (totalReviewed - m.rejectedCount), totalReviewed || 1);
-
-    return {
-      rank: idx + 1,
-      managerName: m.managerName,
-      camCount: m.camCount,
-      sanctionCount: m.sanctionCount,
-      totalReviewed: totalReviewed || m.camCount || 1,
-      approvedCount: m.approvedCount || Math.round(totalReviewed * 0.8),
-      rejectedCount: m.rejectedCount,
-      approvalRate,
-      avgApprovedAmount: m.avgApprovedAmount,
-      avgProcessingMins: m.avgProcessingMins,
-    };
+  (auditRejections || []).forEach(r => {
+    const name = String(r.managerName || '').trim();
+    if (name && managersMap.has(name)) {
+      const m = managersMap.get(name);
+      m.rejectedCount = Math.max(m.rejectedCount, Number(r.auditRejectionCount || 0));
+    }
   });
+
+  const managers = Array.from(managersMap.values())
+    .sort((a, b) => (b.sanctionCount + b.reviewedCount) - (a.sanctionCount + a.reviewedCount))
+    .map((m, idx) => {
+      const totalReviewed = Math.max(m.reviewedCount, m.camCount, m.sanctionCount, m.approvedCount + m.rejectedCount);
+      const approvalRate = formatPercent(m.approvedCount, totalReviewed || 1);
+
+      return {
+        rank: idx + 1,
+        managerName: m.managerName,
+        camCount: m.camCount,
+        sanctionCount: m.sanctionCount,
+        totalReviewed,
+        approvedCount: m.approvedCount,
+        rejectedCount: m.rejectedCount,
+        approvalRate,
+        avgApprovedAmount: m.avgApprovedAmount,
+        avgProcessingMins: m.avgProcessingMins,
+      };
+    });
 
   const totalReviewedAll = managers.reduce((acc, m) => acc + m.totalReviewed, 0);
   const totalApprovedAll = managers.reduce((acc, m) => acc + m.approvedCount, 0);
+  const managersWithSla = managers.filter((m) => m.avgProcessingMins > 0);
 
   return {
-    period,
+    period: rawStart && rawEnd ? 'custom' : period,
     summary: {
       activeCreditManagersCount: managers.length,
       totalReviewed: totalReviewedAll,
       totalApproved: totalApprovedAll,
       overallApprovalRate: formatPercent(totalApprovedAll, totalReviewedAll || 1),
-      avgSlaMins: managers.length > 0 ? Math.round(managers.reduce((a, b) => a + b.avgProcessingMins, 0) / managers.length) : 18,
+      avgSlaMins: managersWithSla.length > 0
+        ? Math.round(managersWithSla.reduce((a, b) => a + b.avgProcessingMins, 0) / managersWithSla.length)
+        : 0,
     },
     creditManagers: managers,
-    rejectionReasons: rejectionReasonsRows.map(r => ({ reason: r.reason, count: Number(r.count || 0) })),
+    rejectionReasons: (rejectionReasonsRows || []).map(r => ({ reason: r.reason, count: Number(r.count || 0) })),
   };
 }
 
 async function getBottlenecksAndSlaAlerts() {
-  // 1. Telecaller uncontacted leads > 30 minutes
-  const uncontactedLeads = await query(`
-    SELECT 
-      la.id, la.name, la.phone, la.status, la.assigned_to AS assignedTo, la.created_at AS createdAt,
-      TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) AS uncontactedMins
-    FROM loan_applications la
-    LEFT JOIN lead_call_logs lcl ON lcl.lead_id = la.raw_id OR lcl.application_id = la.id
-    WHERE lcl.id IS NULL 
-      AND la.status NOT IN ('approved', 'disbursed', 'rejected', 'closed')
-      AND TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) >= 30
-    ORDER BY la.created_at ASC
-    LIMIT 20
-  `);
-
-  // 2. Pending Credit Manager review > 2 hours (120 minutes)
-  const pendingCreditReviews = await query(`
-    SELECT 
-      la.id, la.name, la.phone, la.status, la.assigned_to AS assignedTo, la.created_at AS createdAt,
-      la.loan_amount AS loanAmount,
-      TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) AS pendingMins
-    FROM loan_applications la
-    WHERE la.status IN ('send_to_credit', 'review')
-      AND TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) >= 120
-    ORDER BY la.created_at ASC
-    LIMIT 20
-  `);
+  const [uncontactedLeads, pendingCreditReviews] = await Promise.all([
+    query(`
+      SELECT 
+        COALESCE(NULLIF(la.application_id, ''), CONCAT('APP-', la.id)) AS id,
+        COALESCE(NULLIF(la.full_name, ''), 'Applicant') AS name,
+        COALESCE(la.mobile, '') AS phone,
+        la.status,
+        la.assigned_to AS assignedTo,
+        la.created_at AS createdAt,
+        TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) AS uncontactedMins
+      FROM loan_applications la
+      LEFT JOIN lead_call_logs lcl
+        ON lcl.lead_id = CAST(la.id AS CHAR)
+        OR (la.application_id <> '' AND lcl.application_id = la.application_id)
+      WHERE lcl.id IS NULL
+        AND COALESCE(la.is_active_application, 1) = 1
+        AND LOWER(TRIM(la.status)) NOT IN ('approved', 'disbursed', 'converted', 'rejected', 'lost', 'closed')
+        AND la.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
+        AND TIMESTAMPDIFF(MINUTE, la.created_at, NOW()) >= 30
+      ORDER BY la.created_at DESC
+      LIMIT 25
+    `).catch(() => []),
+    query(`
+      SELECT 
+        COALESCE(NULLIF(la.application_id, ''), CONCAT('APP-', la.id)) AS id,
+        COALESCE(NULLIF(la.full_name, ''), 'Applicant') AS name,
+        COALESCE(la.mobile, '') AS phone,
+        la.status,
+        la.assigned_to AS assignedTo,
+        la.created_at AS createdAt,
+        COALESCE(la.loan_amount, 0) AS loanAmount,
+        TIMESTAMPDIFF(MINUTE, COALESCE(la.updated_at, la.created_at), NOW()) AS pendingMins
+      FROM loan_applications la
+      WHERE COALESCE(la.is_active_application, 1) = 1
+        AND LOWER(TRIM(la.status)) IN ('send_to_credit', 'review')
+        AND TIMESTAMPDIFF(MINUTE, COALESCE(la.updated_at, la.created_at), NOW()) >= 120
+      ORDER BY COALESCE(la.updated_at, la.created_at) ASC
+      LIMIT 25
+    `).catch(() => []),
+  ]);
 
   return {
     generatedAt: new Date().toISOString(),
@@ -662,7 +787,7 @@ async function getBottlenecksAndSlaAlerts() {
     creditReviewThresholdMins: 120,
     uncontactedCount: uncontactedLeads.length,
     pendingCreditCount: pendingCreditReviews.length,
-    uncontactedLeads: uncontactedLeads.map(l => ({
+    uncontactedLeads: (uncontactedLeads || []).map(l => ({
       id: l.id,
       name: l.name,
       phone: l.phone,
@@ -671,11 +796,11 @@ async function getBottlenecksAndSlaAlerts() {
       createdAt: l.createdAt,
       uncontactedMins: Number(l.uncontactedMins || 0),
     })),
-    pendingCreditReviews: pendingCreditReviews.map(l => ({
+    pendingCreditReviews: (pendingCreditReviews || []).map(l => ({
       id: l.id,
       name: l.name,
       phone: l.phone,
-      loanAmount: l.loanAmount,
+      loanAmount: Number(l.loanAmount || 0),
       assignedTo: l.assignedTo || 'Credit Team',
       status: l.status,
       createdAt: l.createdAt,

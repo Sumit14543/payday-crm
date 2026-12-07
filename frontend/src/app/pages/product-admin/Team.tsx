@@ -344,7 +344,7 @@ export function Team() {
 
       {/* Main Tab Content */}
       {activeMainTab === "performance" ? (
-        <TeamPerformanceDashboard />
+        <TeamPerformanceDashboard embedded />
       ) : (
         <>
 
