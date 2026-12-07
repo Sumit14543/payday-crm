@@ -263,3 +263,36 @@ test('getBottlenecksAndSlaAlerts uses schema-valid loan_applications columns', a
   assert.equal(result.uncontactedLeads[0].name, 'JAY PANCHAL');
   assert.equal(result.pendingCreditReviews[0].loanAmount, 20000);
 });
+
+test('getTelecallerPerformance merges Nandni and nandini@ aliases under one telecaller row', async () => {
+  async function mockQuery(sql) {
+    if (sql.includes('FROM crm_users')) {
+      return [{ name: 'Nandni Gupta', email: 'nandini@waqtmoney.in' }];
+    }
+    if (sql.includes('FROM lead_accounting_payments lap')) {
+      return [
+        { id: 1, loanId: 'LNWQTMN09010', leadId: '9010', applicationId: 'WAQT-MN-PD-009010', netAmount: 8820, disbursedDate: '2026-12-06', disbursedAt: '2026-12-06 10:00:00' },
+      ];
+    }
+    if (sql.includes('FROM loans WHERE id IN')) {
+      return [{ id: 'LNWQTMN09010', customerId: 'CUS9010', principal: 10000, startDate: '2026-12-06' }];
+    }
+    if (sql.includes('FROM loan_applications WHERE id IN')) {
+      return [{ id: 9010, applicationId: 'WAQT-MN-PD-009010', leadProceededBy: 'Nandni Gupta', assignedTo: 'nandini@waqtmoney.in', isReloan: 0, loanAmount: 10000 }];
+    }
+    if (sql.includes('FROM lead_call_logs lcl')) {
+      return [{ actor: 'nandini@waqtmoney.in', totalCalls: 3, interestedCalls: 1, notReachableCalls: 0, switchedOffCalls: 0, callbackCalls: 1, notInterestedCalls: 0, wrongNumberCalls: 0, languageIssueCalls: 0, avgCallDurationSec: 45, lastCallAt: '2026-12-06 11:00:00' }];
+    }
+    return [];
+  }
+
+  const performanceModel = load('backend/models/performanceModel.js', {
+    '../config/db': { query: mockQuery },
+    '../utils/sanctionDates': require('../backend/utils/sanctionDates'),
+  });
+
+  const result = await performanceModel.getTelecallerPerformance({ period: 'all' });
+  assert.equal(result.telecallers.length, 1);
+  assert.equal(result.telecallers[0].disbursedLoans, 1);
+  assert.equal(result.telecallers[0].totalCalls, 3);
+});

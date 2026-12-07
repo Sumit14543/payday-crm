@@ -36,7 +36,7 @@ function getAgentKey(name) {
   if (str.startsWith('stella')) return 'nandini';
   if (str.startsWith('kajal')) return 'kajal';
   if (str.startsWith('bharti')) return 'bharti';
-  if (str.startsWith('nandini')) return 'nandini';
+  if (str.startsWith('nandini') || str.startsWith('nandni')) return 'nandini';
   return str;
 }
 

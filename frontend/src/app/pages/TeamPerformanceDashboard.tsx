@@ -83,6 +83,7 @@ type BottleneckAlerts = {
 
 type TeamPerformanceDashboardProps = {
   embedded?: boolean;
+  refreshTrigger?: number;
 };
 
 const PERIOD_OPTIONS = [
@@ -146,7 +147,7 @@ function rankBadgeClass(rank: number) {
   return "bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800/60 dark:text-slate-400 dark:border-slate-700";
 }
 
-export function TeamPerformanceDashboard({ embedded = false }: TeamPerformanceDashboardProps) {
+export function TeamPerformanceDashboard({ embedded = false, refreshTrigger = 0 }: TeamPerformanceDashboardProps) {
   const initialBounds = useMemo(() => defaultDateBounds(), []);
   const [period, setPeriod] = useState<string>("last30days");
   const [startDate, setStartDate] = useState<string>(initialBounds.start);
@@ -216,7 +217,7 @@ export function TeamPerformanceDashboard({ embedded = false }: TeamPerformanceDa
 
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+  }, [fetchData, refreshTrigger]);
 
   const handleExportCsv = async () => {
     try {
