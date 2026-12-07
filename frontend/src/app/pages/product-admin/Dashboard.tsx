@@ -259,13 +259,13 @@ export function Dashboard() {
     });
   }, [normalizedLeadsList]);
 
-  // Dynamic calculated aggregates from actual leads list
+  // Dynamic calculated aggregates from live SQL dashboardStats with safe list fallback
   const hasLiveLeads = leads.length > 0;
-  const totalLeads = leads.length;
-  const kycPending = leads.filter(l => ["KYC Pending", "Documents Pending", "Document Collection"].includes(l.status)).length;
+  const totalLeads = dashboardStats?.totalLeads ?? leads.length;
+  const kycPending = dashboardStats?.kycPending ?? leads.filter(l => ["KYC Pending", "Documents Pending", "Document Collection"].includes(l.status)).length;
   const disbursedLeads = leads.filter(l => ["Disbursed", "Converted"].includes(l.status)).length;
   const rejectedLeads = leads.filter(l => ["Rejected", "Lost"].includes(l.status)).length;
-  const newLeads = leads.filter(l => ["New Lead", "New"].includes(l.status)).length;
+  const newLeads = dashboardStats?.newLeads ?? leads.filter(l => ["New Lead", "New"].includes(l.status)).length;
 
   const getLocalDateStr = (dtStr: string) => {
     if (!dtStr) return "";
@@ -292,6 +292,7 @@ export function Dashboard() {
     const dt = getLocalDateStr(l.createdAt || l.date);
     return dt === today;
   }).length;
+  const thisMonthLeads = dashboardStats?.thisMonthLeads ?? leads.filter(l => l.createdAt && l.createdAt.slice(0, 7) === currentMonthStr).length;
 
   const todayApprovedLeads = dashboardStats?.todayApprovedLeads ?? leads.filter(l => {
     if (!isApprovedLead(l.status)) return false;
@@ -668,8 +669,8 @@ export function Dashboard() {
               {[
                 { 
                   title: "Today's Leads", 
-                  value: leadsLoading ? "..." : todayLeads, 
-                  change: "+12.4%", 
+                  value: statsLoading && leadsLoading ? "..." : todayLeads,
+                  change: `${thisMonthLeads} this mo`, 
                   positive: true, 
                   icon: UserPlus, 
                   accentGradient: "from-blue-500 via-cyan-400 to-indigo-500",
@@ -681,8 +682,8 @@ export function Dashboard() {
                 },
                 { 
                   title: "Today's Approvals", 
-                  value: leadsLoading ? "..." : todayApprovedLeads, 
-                  change: "+8.2%", 
+                  value: statsLoading && leadsLoading ? "..." : todayApprovedLeads,
+                  change: `${thisMonthApprovedLeads} this mo`, 
                   positive: true, 
                   icon: FileSearch, 
                   accentGradient: "from-purple-500 via-violet-400 to-indigo-500",
@@ -694,8 +695,8 @@ export function Dashboard() {
                 },
                 { 
                   title: "Today's Collection", 
-                  value: summaryLoading ? "..." : collectionTodayVal, 
-                  change: "+15.0%", 
+                  value: summaryLoading ? "..." : collectionTodayVal,
+                  change: `₹${collectionsSummaryMonth.toLocaleString("en-IN")} mo`, 
                   positive: true, 
                   icon: PiggyBank, 
                   accentGradient: "from-emerald-500 via-teal-400 to-green-500",
@@ -707,8 +708,8 @@ export function Dashboard() {
                 },
                 { 
                   title: "Today's Disbursed", 
-                  value: loansLoading ? "..." : disbursedVal, 
-                  change: "+24.0%", 
+                  value: loansLoading && statsLoading ? "..." : disbursedVal,
+                  change: `₹${thisMonthDisbursedAmount.toLocaleString("en-IN")} mo`, 
                   positive: true, 
                   icon: Wallet, 
                   accentGradient: "from-teal-500 via-cyan-400 to-blue-500",
@@ -720,8 +721,8 @@ export function Dashboard() {
                 },
                 { 
                   title: "Total Revenue Today",
-                  value: loansLoading ? "..." : `₹${todayRevenue.toLocaleString("en-IN")}`,
-                  change: "+20.5%",
+                  value: loansLoading && statsLoading ? "..." : `₹${todayRevenue.toLocaleString("en-IN")}`,
+                  change: `₹${thisMonthRevenue.toLocaleString("en-IN")} mo`,
                   positive: true,
                   icon: DollarSign,
                   href: "/revenue",
@@ -734,8 +735,8 @@ export function Dashboard() {
                 },
                 { 
                   title: "Pending Cases", 
-                  value: leadsLoading ? "..." : kycPending, 
-                  change: "-3.1%", 
+                  value: statsLoading && leadsLoading ? "..." : kycPending,
+                  change: `${activeAppsCount} active`, 
                   positive: false, 
                   icon: Clock, 
                   accentGradient: "from-rose-500 via-pink-400 to-red-500",
@@ -787,8 +788,8 @@ export function Dashboard() {
                   bgTint: "from-white via-blue-50/20 to-indigo-50/20 dark:from-slate-900 dark:via-blue-950/30 dark:to-slate-900",
                   metrics: [
                     { label: "Today's Inflow", val: todayLeads },
-                    { label: "This Month Leads", val: leads.filter(l => l.createdAt && l.createdAt.slice(0, 7) === currentMonthStr).length },
-                    { label: "Total Booked Leads", val: leads.length }
+                    { label: "This Month Leads", val: thisMonthLeads },
+                    { label: "Total Booked Leads", val: totalLeads }
                   ]
                 },
                 {
@@ -870,9 +871,9 @@ export function Dashboard() {
                   cardBorder: "border-violet-200/70 dark:border-violet-900/50 hover:border-violet-400 dark:hover:border-violet-600",
                   bgTint: "from-white via-violet-50/20 to-fuchsia-50/20 dark:from-slate-900 dark:via-violet-950/30 dark:to-slate-900",
                   metrics: [
-                    { label: "Today's Logins", val: activeAgentsCount },
-                    { label: "Online Telecallers", val: Math.max(1, activeAgentsCount - 1) },
-                    { label: "Total CRM Users", val: activeAgentsCount + 4 }
+                    { label: "Today's Logins", val: dashboardStats?.teamUsers?.todayLogins ?? 0 },
+                    { label: "On Duty Telecallers", val: dashboardStats?.teamUsers?.onlineTelecallers ?? 0 },
+                    { label: "Total CRM Users", val: dashboardStats?.teamUsers?.totalCrmUsers ?? 0 }
                   ]
                 },
                 {
@@ -884,9 +885,9 @@ export function Dashboard() {
                   cardBorder: "border-rose-200/70 dark:border-rose-900/50 hover:border-rose-400 dark:hover:border-rose-600",
                   bgTint: "from-white via-rose-50/20 to-pink-50/20 dark:from-slate-900 dark:via-rose-950/30 dark:to-slate-900",
                   metrics: [
-                    { label: "Pending Verification", val: kycPending },
-                    { label: "Pending Disbursement", val: pendingDisbursals },
-                    { label: "Pending Collection", val: leads.filter(l => l.status === "Collection Scheduled").length || 3 }
+                    { label: "Pending Verification", val: dashboardStats?.workbench?.verificationQueue ?? kycPending },
+                    { label: "Pending Disbursement", val: dashboardStats?.workbench?.disbursementQueue ?? 0 },
+                    { label: "Pending Collection", val: dashboardStats?.workbench?.collectionsQueue ?? Number(collectionsSummary?.activeCases || 0) }
                   ]
                 }
               ].map((box, idx) => (
@@ -950,7 +951,7 @@ export function Dashboard() {
                     Capital Disbursement & Collections
                   </h3>
                 </div>
-                {leadsLoading ? (
+                {statsLoading ? (
                   <div className="h-[180px] flex items-center justify-center text-xs font-black text-slate-400 dark:text-slate-500 animate-pulse">
                     Retrieving capital flows...
                   </div>
@@ -960,7 +961,7 @@ export function Dashboard() {
                     height={180}
                     options={{
                       chart: { id: "volumes-chart", toolbar: { show: false }, foreColor: "#94a3b8" },
-                      xaxis: { categories: ["Mar", "Apr", "May", "Jun", "Jul", "Aug"], labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
+                      xaxis: { categories: dashboardStats?.capitalTrend?.categories || [], labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
                       yaxis: { labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
                       colors: ["#6366f1", "#10b981"],
                       stroke: { curve: "smooth", width: 2 },
@@ -970,8 +971,8 @@ export function Dashboard() {
                       dataLabels: { enabled: false }
                     }}
                     series={[
-                      { name: "Disbursement ('000s)", data: [120, 310, 865, 42, 741, Math.round(todayDisbursedAmount / 1000)] },
-                      { name: "Collected ('000s)", data: [0, 0, 0, 1, 121, Math.round(collectionsSummaryToday / 1000)] }
+                      { name: "Disbursement ('000s)", data: dashboardStats?.capitalTrend?.disbursedThousands || [] },
+                      { name: "Collected ('000s)", data: dashboardStats?.capitalTrend?.collectedThousands || [] }
                     ]}
                   />
                 )}
@@ -989,7 +990,7 @@ export function Dashboard() {
                     Regional State Volume
                   </h3>
                 </div>
-                {leadsLoading ? (
+                {statsLoading ? (
                   <div className="h-[180px] flex items-center justify-center text-xs font-black text-slate-400 dark:text-slate-500 animate-pulse">
                     Retrieving regional metrics...
                   </div>
@@ -999,21 +1000,14 @@ export function Dashboard() {
                     height={180}
                     options={{
                       chart: { id: "state-chart", toolbar: { show: false }, foreColor: "#94a3b8" },
-                      xaxis: { categories: ["MH", "DL", "KA", "TN", "UP", "HR"], labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
+                      xaxis: { categories: dashboardStats?.regionalStateVolume?.categories || [], labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
                       yaxis: { labels: { style: { colors: "#94a3b8", fontWeight: 600 } } },
                       colors: ["#3b82f6"],
                       grid: { borderColor: "rgba(148, 163, 184, 0.15)" },
                       plotOptions: { bar: { borderRadius: 3, columnWidth: "45%" } },
                       dataLabels: { enabled: false }
                     }}
-                    series={[{ name: "Leads", data: [
-                      Math.round(normalizedLeadsList.length * 0.58),
-                      Math.round(normalizedLeadsList.length * 0.22),
-                      Math.round(normalizedLeadsList.length * 0.11),
-                      Math.round(normalizedLeadsList.length * 0.05),
-                      Math.round(normalizedLeadsList.length * 0.03),
-                      Math.round(normalizedLeadsList.length * 0.01)
-                    ] }]}
+                    series={[{ name: "Leads", data: dashboardStats?.regionalStateVolume?.series || [] }]}
                   />
                 )}
               </div>
@@ -1030,7 +1024,7 @@ export function Dashboard() {
                     Inflow Distribution Sources
                   </h3>
                 </div>
-                {leadsLoading ? (
+                {statsLoading ? (
                   <div className="h-[200px] flex items-center justify-center text-xs font-black text-slate-400 dark:text-slate-500 animate-pulse">
                     Retrieving channel splits...
                   </div>
@@ -1040,17 +1034,12 @@ export function Dashboard() {
                     height={200}
                     options={{
                       chart: { id: "donut-chart", foreColor: "#94a3b8" },
-                      labels: ["Organic Web Portal", "Partner Channel", "WhatsApp API", "Direct Application"],
-                      colors: ["#6366f1", "#10b981", "#f59e0b", "#ef4444"],
+                      labels: dashboardStats?.inflowSources?.labels || ["Direct Application"],
+                      colors: ["#6366f1", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#8b5cf6"],
                       legend: { position: "bottom", fontSize: "10px", fontWeight: "bold", labels: { colors: "#cbd5e1" } },
                       dataLabels: { enabled: false }
                     }}
-                    series={[
-                      normalizedLeadsList.filter(l => (l.source || "").toLowerCase().includes("waqt")).length || 2414,
-                      normalizedLeadsList.filter(l => (l.source || "").toLowerCase().includes("geet")).length || 59,
-                      normalizedLeadsList.filter(l => (l.source || "").toLowerCase().includes("whats")).length || 4,
-                      normalizedLeadsList.filter(l => (l.source || "").toLowerCase().includes("direct") || !l.source).length || 1
-                    ]}
+                    series={dashboardStats?.inflowSources?.series || [0]}
                   />
                 )}
               </div>
@@ -1074,7 +1063,13 @@ export function Dashboard() {
                 <div className="relative z-10">
                   <div className="flex justify-between items-center mb-1">
                     <h3 className="text-xs font-black text-slate-800 dark:text-white">Today's Workbench</h3>
-                    <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">Open queue &rarr;</span>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/leads")}
+                      className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      Open queue &rarr;
+                    </button>
                   </div>
                   <p className="text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold mb-6">
                     Prioritized from live operational queues, document verifications, and payout readiness.
@@ -1082,12 +1077,16 @@ export function Dashboard() {
                   
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     {[
-                      { label: "Verification Queue", val: leadsLoading ? "..." : kycPending, desc: "Pending document checks", icon: FileSearch, gradient: "from-blue-500 to-indigo-600", glowBorder: "border-blue-500/25 dark:border-blue-500/35 hover:border-blue-400", bgMesh: "from-blue-500/5" },
-                      { label: "Approvals Queue", val: leadsLoading ? "..." : (leads.filter(l => ["Approved", "Qualified", "approved", "send_to_credit"].includes(l.status)).length || 16), desc: "Cases ready for sanction", icon: Sparkles, gradient: "from-purple-500 to-pink-600", glowBorder: "border-purple-500/25 dark:border-purple-500/35 hover:border-purple-400", bgMesh: "from-purple-500/5" },
-                      { label: "Disbursement Queue", val: leadsLoading ? "..." : 14, desc: "Cases pending bank payout", icon: Wallet, gradient: "from-amber-500 to-orange-600", glowBorder: "border-amber-500/25 dark:border-amber-500/35 hover:border-amber-400", bgMesh: "from-amber-500/5" },
-                      { label: "Collections Queue", val: summaryLoading ? "..." : Number(collectionsSummary?.activeCases || 93), desc: "Active recoveries scheduled", icon: PiggyBank, gradient: "from-emerald-500 to-teal-600", glowBorder: "border-emerald-500/25 dark:border-emerald-500/35 hover:border-emerald-400", bgMesh: "from-emerald-500/5" }
+                      { label: "Verification Queue", href: "/leads", val: statsLoading ? "..." : (dashboardStats?.workbench?.verificationQueue ?? kycPending), desc: "Pending document checks", icon: FileSearch, gradient: "from-blue-500 to-indigo-600", glowBorder: "border-blue-500/25 dark:border-blue-500/35 hover:border-blue-400", bgMesh: "from-blue-500/5" },
+                      { label: "Approvals Queue", href: "/credit-applications", val: statsLoading ? "..." : (dashboardStats?.workbench?.approvalsQueue ?? underwritingCount), desc: "Cases in credit review", icon: Sparkles, gradient: "from-purple-500 to-pink-600", glowBorder: "border-purple-500/25 dark:border-purple-500/35 hover:border-purple-400", bgMesh: "from-purple-500/5" },
+                      { label: "Disbursement Queue", href: "/disbursals", val: statsLoading ? "..." : (dashboardStats?.workbench?.disbursementQueue ?? 0), desc: "Cases pending bank payout", icon: Wallet, gradient: "from-amber-500 to-orange-600", glowBorder: "border-amber-500/25 dark:border-amber-500/35 hover:border-amber-400", bgMesh: "from-amber-500/5" },
+                      { label: "Collections Queue", href: "/collections", val: statsLoading && summaryLoading ? "..." : (dashboardStats?.workbench?.collectionsQueue ?? Number(collectionsSummary?.activeCases || 0)), desc: "Active recoveries scheduled", icon: PiggyBank, gradient: "from-emerald-500 to-teal-600", glowBorder: "border-emerald-500/25 dark:border-emerald-500/35 hover:border-emerald-400", bgMesh: "from-emerald-500/5" }
                     ].map((item, idx) => (
-                      <div key={idx} className={`relative overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border ${item.glowBorder} rounded-2xl p-4 flex flex-col justify-between h-32 hover:-translate-y-1 transition-all duration-200 group`}>
+                      <div
+                        key={idx}
+                        onClick={() => navigate(item.href)}
+                        className={`relative overflow-hidden bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border ${item.glowBorder} rounded-2xl p-4 flex flex-col justify-between h-32 hover:-translate-y-1 transition-all duration-200 group cursor-pointer`}
+                      >
                         <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${item.gradient}`} />
                         <div className={`absolute inset-0 bg-gradient-to-br ${item.bgMesh} to-transparent pointer-events-none`} />
                         <div className="relative z-10 flex justify-between items-start">
@@ -1113,30 +1112,41 @@ export function Dashboard() {
 
                 <div className="relative z-10">
                   <h3 className="text-xs font-black text-slate-800 dark:text-white mb-1">Disposition Funnel</h3>
-                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold mb-6">New to credit handoff movement.</p>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 font-semibold mb-6">New to disbursement movement across all active leads.</p>
                   
                   <div className="space-y-4">
-                    {[
-                      { label: "New", count: normalizedLeadsList.filter(l => ["New", "New Lead", "draft"].includes(l.status)).length, pct: 60, color: "bg-gradient-to-r from-blue-500 to-indigo-500 shadow-xs shadow-blue-500/30" },
-                      { label: "Follow-up", count: normalizedLeadsList.filter(l => ["In Progress", "Verification", "Contacted", "submitted"].includes(l.status)).length, pct: 40, color: "bg-gradient-to-r from-purple-500 to-violet-500 shadow-xs shadow-purple-500/30" },
-                      { label: "Docs", count: kycPending, pct: 75, color: "bg-gradient-to-r from-amber-500 to-orange-500 shadow-xs shadow-amber-500/30" },
-                      { label: "Ready", count: totalApprovedLeads, pct: 25, color: "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-xs shadow-emerald-500/30" },
-                      { label: "Credit", count: disbursedLeads, pct: 90, color: "bg-gradient-to-r from-cyan-500 to-blue-500 shadow-xs shadow-cyan-500/30" }
-                    ].map((item, idx) => (
-                      <div key={idx} className="space-y-1">
-                        <div className="flex justify-between items-center text-[10.5px] font-extrabold text-slate-700 dark:text-slate-300">
-                          <span>{item.label}</span>
-                          <span>{item.count}</span>
+                    {(dashboardStats?.dispositionFunnel || [
+                      { label: "New", count: newLeads, pct: 0 },
+                      { label: "Follow-up", count: pendingCallbacksCount, pct: 0 },
+                      { label: "Docs Pending", count: pendingDocumentsCount, pct: 0 },
+                      { label: "Credit Review", count: underwritingCount, pct: 0 },
+                      { label: "Approved / Disbursed", count: disbursedLeads, pct: 0 },
+                    ]).map((item: any, idx: number) => {
+                      const colors = [
+                        "bg-gradient-to-r from-blue-500 to-indigo-500 shadow-xs shadow-blue-500/30",
+                        "bg-gradient-to-r from-purple-500 to-violet-500 shadow-xs shadow-purple-500/30",
+                        "bg-gradient-to-r from-amber-500 to-orange-500 shadow-xs shadow-amber-500/30",
+                        "bg-gradient-to-r from-emerald-500 to-teal-500 shadow-xs shadow-emerald-500/30",
+                        "bg-gradient-to-r from-cyan-500 to-blue-500 shadow-xs shadow-cyan-500/30",
+                      ];
+                      return (
+                        <div key={item.label || idx} className="space-y-1">
+                          <div className="flex justify-between items-center text-[10.5px] font-extrabold text-slate-700 dark:text-slate-300">
+                            <span>{item.label}</span>
+                            <span>{statsLoading ? "..." : item.count}</span>
+                          </div>
+                          <div className="w-full bg-slate-100 dark:bg-slate-800/80 h-2.5 rounded-full overflow-hidden p-0.5 border border-slate-200/50 dark:border-slate-700/50">
+                            <div
+                              className={`h-full ${colors[idx % colors.length]} rounded-full transition-all duration-500`}
+                              style={{ width: `${Math.max(0, Math.min(100, Number(item.pct || 0)))}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="w-full bg-slate-100 dark:bg-slate-800/80 h-2.5 rounded-full overflow-hidden p-0.5 border border-slate-200/50 dark:border-slate-700/50">
-                          <div className={`h-full ${item.color} rounded-full transition-all duration-500`} style={{ width: `${item.pct}%` }} />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
-
             </div>
           </div>
 
