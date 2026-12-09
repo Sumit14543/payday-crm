@@ -446,16 +446,17 @@ function authHeaders(path?: string): HeadersInit {
 
   try {
     const isSuperadminPath = path && path.startsWith("/superadmin");
+    const isPublicTokenPath = /^\/(?:document-upload|sanction-decision|esign)(?:\/|$)/.test(path || '');
     const loginStep = /^\/(?:auth|superadmin)\/(?:login|verify-otp|resend-otp)(?:$|\?)/.test(path || '');
     const otpStep = /^\/(?:auth|superadmin)\/(?:verify-otp|resend-otp)(?:$|\?)/.test(path || '');
     const storageKey = isSuperadminPath ? "paydayops.auth.superadmin" : AUTH_STORAGE_KEY;
-    let rawUser = loginStep ? null : localStorage.getItem(storageKey);
+    let rawUser = (loginStep || isPublicTokenPath) ? null : localStorage.getItem(storageKey);
 
-    if (!loginStep && !rawUser && !isSuperadminPath) {
+    if (!loginStep && !isPublicTokenPath && !rawUser && !isSuperadminPath) {
       rawUser = localStorage.getItem("paydayops.auth.superadmin");
     }
 
-    if (!loginStep && !rawUser && isSuperadminPath) {
+    if (!loginStep && !isPublicTokenPath && !rawUser && isSuperadminPath) {
       const mainUser = localStorage.getItem(AUTH_STORAGE_KEY);
       if (mainUser) {
         try {

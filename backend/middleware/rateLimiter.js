@@ -93,7 +93,14 @@ const publicUploadLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  handler: createRateLimitHandler('Upload rate limit reached. Please wait a few minutes before uploading more documents.', 300),
+  handler: async (req, res) => {
+    try { await require('../utils/drainRequest').drainRequest(req); } catch {}
+    res.status(429).json({
+      success: false,
+      message: 'Upload rate limit reached. Please wait a few minutes before uploading more documents.',
+      retryAfterSeconds: 300,
+    });
+  },
 });
 
 // 6. Public Tracking limiter: 10 queries per 10 minutes per IP

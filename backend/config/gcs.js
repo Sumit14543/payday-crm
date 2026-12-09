@@ -115,8 +115,14 @@ async function uploadToGCS(localFilePath, destinationRelativePath, options = {})
   const contentType = options.contentType || contentTypeFor(localFilePath);
 
   try {
+    const stat = fs.promises?.stat ? await fs.promises.stat(localFilePath).catch(() => null) : null;
+    const resumable = options.resumable !== undefined
+      ? options.resumable
+      : !(stat && stat.size < 5 * 1024 * 1024);
+
     await bucket.upload(localFilePath, {
       destination,
+      resumable,
       metadata: {
         contentType,
         cacheControl: options.cacheControl || 'public, max-age=31536000',

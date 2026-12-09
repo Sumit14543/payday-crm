@@ -14,6 +14,7 @@ const { ensureStagingDir, ensureUploadDir, syncUploadedFile } = require('../conf
 const authkeyWhatsAppService = require('../services/authkeyWhatsAppService');
 const { getTenantPool, tenantLocalStorage } = require('../config/db');
 const { notFound, requireFields, success } = require('../utils/http');
+const { drainRequest } = require('../utils/drainRequest');
 
 const resolveDocumentUploadDir = () => (
   typeof ensureStagingDir === 'function' ? ensureStagingDir('lead-documents') : ensureUploadDir('lead-documents')
@@ -72,14 +73,21 @@ const ALLOWED_MIME_TYPES = new Set([
   'video/3gpp',
 ]);
 
+const RELAXED_UPLOAD_MIME_TYPES = new Set([
+  '',
+  'application/octet-stream',
+  'application/x-pdf',
+  'image/pjpeg',
+]);
+
 const upload = multer({
   fileFilter: (req, file, callback) => {
     const extension = path.extname(file.originalname || '').toLowerCase();
-    const mimeType = String(file.mimetype || '').toLowerCase();
-    
-    // Both extension and mimeType must match safe allowed formats
+    const mimeType = String(file.mimetype || '').toLowerCase().trim();
+
+    // Extension must match allowed types; actual file magic bytes are verified by validateFiles().
     const isExtensionAllowed = ALLOWED_EXTENSIONS.has(extension);
-    const isMimeAllowed = ALLOWED_MIME_TYPES.has(mimeType);
+    const isMimeAllowed = ALLOWED_MIME_TYPES.has(mimeType) || RELAXED_UPLOAD_MIME_TYPES.has(mimeType);
 
     if (isExtensionAllowed && isMimeAllowed) {
       callback(null, true);
@@ -95,11 +103,13 @@ function uploadMiddleware() {
   return asyncHandler(async (req, res, next) => {
     const requests = await documentRequestModel.findGroupByToken(req.params.token);
     if (!requests.length || isExpired(requests) || isCompleted(requests) || isCancelled(requests)) {
+      await drainRequest(req);
       return res.status(410).json({ success: false, message: 'This document upload link is unavailable.' });
     }
     req.documentRequests = requests;
     upload.any()(req, res, async (error) => {
       if (error) {
+        await drainRequest(req);
         const publicError = new Error(
           error.code === 'LIMIT_FILE_SIZE'
             ? 'Each document must be 10 MB or smaller.'
@@ -344,20 +354,36 @@ async function uploadPublicDocument(req, res) {
   }
 
   const pendingRequests = requests.filter((request) => request.status !== 'uploaded');
-  const uploadedRequests = [];
-  const lead = await leadModel.findById(requests[0].applicationId || requests[0].leadId);
-
+  const matchedUploads = [];
   for (const request of pendingRequests) {
     const file = files.find((candidate) => (
       candidate.fieldname === `document_${request.id}` ||
       candidate.fieldname === `document_${request.documentKey}` ||
       (pendingRequests.length === 1 && candidate.fieldname === 'document')
     ));
-
     if (!file) continue;
+    matchedUploads.push({
+      request,
+      file,
+      relativePath: `/uploads/lead-documents/${file.filename}`,
+    });
+  }
 
-    const relativePath = `/uploads/lead-documents/${file.filename}`;
-    await syncUploadedFile(file.path, relativePath);
+  if (!matchedUploads.length) {
+    const error = new Error('No pending requested document was uploaded.');
+    error.statusCode = 400;
+    error.publicMessage = error.message;
+    throw error;
+  }
+
+  await Promise.all(
+    matchedUploads.map(({ file, relativePath }) => syncUploadedFile(file.path, relativePath))
+  );
+
+  const uploadedRequests = [];
+  const lead = await leadModel.findById(requests[0].applicationId || requests[0].leadId);
+
+  for (const { request, file, relativePath } of matchedUploads) {
     const updatedRequest = await documentRequestModel.markUploaded(request, {
       mimeType: file.mimetype,
       originalName: file.originalname,

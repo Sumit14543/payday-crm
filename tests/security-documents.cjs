@@ -497,3 +497,97 @@ test('GCS-first fetch serves documents from GCS before local disk when GCS is co
   assert.deepEqual(downloadedBuffers, ['/uploads/cibil/cibil_99.pdf']);
   assert.equal(localReads.length, 0);
 });
+
+test('public document upload drains request body on early 410 and tolerates empty/octet-stream MIME when extension matches', async () => {
+  const { PassThrough } = require('node:stream');
+  const { drainRequest } = require('../backend/utils/drainRequest');
+
+  const streamReq = new PassThrough();
+  streamReq.method = 'POST';
+  streamReq.complete = false;
+  queueMicrotask(() => {
+    streamReq.write(Buffer.alloc(32 * 1024, 65));
+    streamReq.end();
+  });
+  await drainRequest(streamReq, 1000);
+  assert.equal(streamReq.readableEnded, true);
+
+  let capturedMulterOpts = null;
+  const controller = load('backend/controllers/documentRequestController.js', {
+    multer: Object.assign(
+      (opts) => {
+        capturedMulterOpts = opts;
+        return { any: () => (_req, _res, cb) => cb() };
+      },
+      { diskStorage: (s) => s }
+    ),
+    crypto: require('node:crypto'),
+    '../utils/asyncHandler': (fn) => fn,
+    '../models/activityModel': { createForLead: async () => {} },
+    '../models/auditModel': { create: async () => {} },
+    '../models/documentRequestModel': {
+      findGroupByToken: async () => [],
+      markUploaded: async (reqItem, meta) => ({ ...reqItem, ...meta, status: 'uploaded' }),
+    },
+    '../utils/uploadContent': { validateFiles: async () => {} },
+    '../models/leadModel': { findById: async () => null },
+    '../models/leadStatusModel': { createForLead: async () => {} },
+    '../models/telecallerModel': { updateDocumentCheck: async () => {} },
+    '../config/env': { config: {} },
+    '../config/uploads': { ensureStagingDir: () => '/tmp/stage', ensureUploadDir: () => '/tmp/stage', syncUploadedFile: async () => {} },
+    '../services/authkeyWhatsAppService': {},
+    '../config/db': { getTenantPool: () => ({}), tenantLocalStorage: { run: (_s, cb) => cb() } },
+    '../utils/http': http,
+    '../utils/drainRequest': { drainRequest },
+  });
+
+  // Verify fileFilter accepts allowed extensions with octet-stream / empty MIME (validateFiles checks real magic bytes later)
+  let pdfAccepted = false;
+  capturedMulterOpts.fileFilter({}, { originalname: 'salary.pdf', mimetype: 'application/octet-stream' }, (err, ok) => {
+    pdfAccepted = !err && ok;
+  });
+  assert.equal(pdfAccepted, true);
+
+  let htmlRejected = false;
+  capturedMulterOpts.fileFilter({}, { originalname: 'script.html', mimetype: 'text/html' }, (err, ok) => {
+    htmlRejected = Boolean(err) && !ok;
+  });
+  assert.equal(htmlRejected, true);
+
+  // Verify 410 drains incoming stream before responding
+  const unreadReq = new PassThrough();
+  unreadReq.method = 'POST';
+  unreadReq.complete = false;
+  unreadReq.params = { token: 'expired-tok' };
+  const earlyRes = response();
+  queueMicrotask(() => {
+    unreadReq.write(Buffer.alloc(16 * 1024, 66));
+    unreadReq.end();
+  });
+  await controller.uploadMiddleware()(unreadReq, earlyRes, () => {});
+  assert.equal(earlyRes.statusCode, 410);
+  assert.equal(unreadReq.readableEnded, true);
+});
+
+test('verifyTenantSession clears stale staff sessions on public token routes without breaking CRM session enforcement', async () => {
+  const middleware = load('backend/middleware/verifyTenantSession.js', {
+    '../services/authSessions': {
+      verifySession: async () => {
+        const err = new Error('Session expired');
+        err.statusCode = 401;
+        throw err;
+      },
+    },
+  });
+
+  const publicReq = { path: '/api/document-upload/abc123', user: { email: 'staff@example.invalid' } };
+  let publicNextErr = 'unset';
+  await middleware(publicReq, {}, (err) => { publicNextErr = err; });
+  assert.equal(publicNextErr, undefined);
+  assert.equal(publicReq.user, null);
+
+  const crmReq = { path: '/api/leads', user: { email: 'staff@example.invalid' } };
+  let crmNextErr = null;
+  await middleware(crmReq, {}, (err) => { crmNextErr = err; });
+  assert.equal(crmNextErr.statusCode, 401);
+});
