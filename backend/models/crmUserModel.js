@@ -75,7 +75,7 @@ async function listActiveTelecallers() {
     WHERE role = 'telecaller'
       AND is_active = 1
       AND LOWER(email) NOT LIKE 'telecaller@%'
-      AND LOWER(email) <> 'support@waqtfinance.com'
+      AND LOWER(email) NOT LIKE 'support@%'
     ORDER BY id ASC
   `);
 }

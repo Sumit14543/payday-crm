@@ -653,7 +653,7 @@ export function Leads() {
       ...teamMembers.map((member) => member.name),
       ...leads.map((lead) => lead.assignedTo || "Unassigned"),
     ];
-    return Array.from(new Set(names.filter(Boolean)));
+    return Array.from(new Set(names.filter((name) => Boolean(name) && !/support telecaller|waqt telecaller/i.test(String(name)))));
   }, [leads, teamMembers]);
 
   const assignedFilterOptions = useMemo(() => [
@@ -1333,7 +1333,7 @@ export function Leads() {
                             <div className="mt-1 text-xs text-slate-500">{lead.creditStage || creditStage?.label || "Not started"}</div>
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap">
-                            <div className="text-sm font-medium text-gray-900">{lead.assignedTo && lead.assignedTo !== "Unassigned" ? `Assign to ${lead.assignedTo}` : "Unassigned"}</div>
+                            <div className="text-sm font-medium text-gray-900">{lead.assignedTo && lead.assignedTo !== "Unassigned" && !/support telecaller|waqt telecaller/i.test(lead.assignedTo) ? `Assign to ${lead.assignedTo}` : "Unassigned"}</div>
                             <div className="text-sm text-gray-500">{lead.assignedRole}</div>
                             <div className="mt-1">{getStatusBadge(lead.status)}</div>
                           </td>
@@ -1472,7 +1472,7 @@ export function Leads() {
                         {getPriorityBadge(lead.priority)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm font-medium text-gray-900">{lead.assignedTo && lead.assignedTo !== "Unassigned" ? `Assign to ${lead.assignedTo}` : "Unassigned"}</div>
+                        <div className="text-sm font-medium text-gray-900">{lead.assignedTo && lead.assignedTo !== "Unassigned" && !/support telecaller|waqt telecaller/i.test(lead.assignedTo) ? `Assign to ${lead.assignedTo}` : "Unassigned"}</div>
                         <div className="text-sm text-gray-500">{lead.assignedRole}</div>
                         {isTelecaller && (
                           <div className="mt-1 space-y-1 text-xs text-slate-500">

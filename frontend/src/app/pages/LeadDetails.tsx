@@ -3124,19 +3124,16 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
        window.location.hostname === "127.0.0.1" ||
        Boolean(import.meta.env.VITE_API_URL && String(import.meta.env.VITE_API_URL).includes("testing")));
 
+    if (isCreditManagerRole) {
+      return [
+        { label: "Assign to Accountant", value: "Accountant" },
+      ];
+    }
+
     return [
-      { label: "Unassigned", value: "Unassigned" },
-      { label: isTestingEnv ? "Credit Manager (Testing)" : "Credit Manager (Shruti)", value: "Credit Manager" },
-      ...telecallerOptions
-        .filter((name) => name !== "Unassigned" && name !== "Credit Manager")
-        .map((name) => {
-          if (name === "assign to me") {
-            return { label: "Assign to me", value: "assign to me" };
-          }
-          return { label: `Assign to ${name}`, value: name };
-        }),
+      { label: isTestingEnv ? "Assign to Credit Manager (Testing)" : "Assign to Credit Manager", value: "Credit Manager" },
     ];
-  }, [telecallerOptions]);
+  }, [isCreditManagerRole]);
 
   const handleCibilRequest = async () => {
     try {
@@ -5950,7 +5947,8 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                     <NiceSelect
                       ariaLabel="Assigned telecaller"
                       className="mt-1"
-                      value={lead.assignedTo || "Unassigned"}
+                      placeholder={assignedToOptions[0]?.label || "Assign to Credit Manager"}
+                      value={lead.assignedTo === "Credit Manager" ? "Credit Manager" : ""}
                       onValueChange={(value) => handleLeadOperationChange({ assignedTo: value })}
                       disabled={isStatusSaving}
                       options={assignedToOptions}
@@ -5975,11 +5973,34 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                     </p>
                   </div>
                 </div>
+              ) : isCreditManagerRole ? (
+                <div className="space-y-3 text-sm">
+                  <p className="flex justify-between gap-3"><span className="text-slate-500">Status</span><span className="font-semibold text-slate-950">{lead.status}</span></p>
+                  <p className="flex justify-between gap-3"><span className="text-slate-500">Priority</span><span className="font-semibold text-slate-950">{lead.priority}</span></p>
+                  <div>
+                    <label className="text-sm font-medium text-gray-600">Assigned To</label>
+                    <NiceSelect
+                      ariaLabel="Assigned accountant"
+                      className="mt-1"
+                      placeholder="Assign to Accountant"
+                      value={lead.assignedTo === "Accountant" ? "Accountant" : ""}
+                      onValueChange={(value) => handleLeadOperationChange({ assignedTo: value })}
+                      disabled={isStatusSaving}
+                      options={assignedToOptions}
+                    />
+                    {isStatusSaving && (
+                      <p className="mt-2 text-xs text-blue-600">Saving credit assignment...</p>
+                    )}
+                    {statusError && (
+                      <p className="mt-2 rounded-md bg-red-50 px-3 py-2 text-xs text-red-700">{statusError}</p>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-3 text-sm">
                   <p className="flex justify-between gap-3"><span className="text-slate-500">Status</span><span className="font-semibold text-slate-950">{lead.status}</span></p>
                   <p className="flex justify-between gap-3"><span className="text-slate-500">Priority</span><span className="font-semibold text-slate-950">{lead.priority}</span></p>
-                  <p className="flex justify-between gap-3"><span className="text-slate-500">Assigned To</span><span className="font-semibold text-slate-950">{lead.assignedTo && lead.assignedTo !== "Unassigned" ? `Assign to ${lead.assignedTo}` : "Unassigned"}</span></p>
+                  <p className="flex justify-between gap-3"><span className="text-slate-500">Assigned To</span><span className="font-semibold text-slate-950">{lead.assignedTo && lead.assignedTo !== "Unassigned" && !/support telecaller|waqt telecaller/i.test(lead.assignedTo) ? `Assign to ${lead.assignedTo}` : "Unassigned"}</span></p>
                   <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
                     Lead status is workflow-controlled for {roleLabels[currentRole]}. Use the relevant queue action instead of manual status changes.
                   </div>

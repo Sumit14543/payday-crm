@@ -326,3 +326,20 @@ test('getTelecallerPerformance tracks support@waqtmoney.in as Shivani while excl
   const crmUsersQuery = capturedSql.find((s) => s.includes('FROM crm_users'));
   assert.ok(crmUsersQuery && crmUsersQuery.includes("NOT LIKE 'telecaller@%'") && crmUsersQuery.includes("<> 'support@waqtfinance.com'"));
 });
+
+test('crmUserModel.listActiveTelecallers excludes support@ and telecaller@ accounts from lead auto-assignment', async () => {
+  const capturedSql = [];
+  const crmUserModel = load('backend/models/crmUserModel.js', {
+    '../config/db': {
+      query: async (sql) => {
+        capturedSql.push(sql);
+        return [];
+      },
+    },
+  });
+
+  await crmUserModel.listActiveTelecallers();
+  assert.equal(capturedSql.length, 1);
+  assert.ok(capturedSql[0].includes("LOWER(email) NOT LIKE 'telecaller@%'"));
+  assert.ok(capturedSql[0].includes("LOWER(email) NOT LIKE 'support@%'"));
+});
