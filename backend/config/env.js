@@ -167,6 +167,7 @@ const config = {
   },
   integrations: {
     apiKeys: readIntegrationApiKeys(process.env.INTEGRATION_API_KEYS),
+    rejectionCooldownMonths: Math.max(0, readNumber(process.env.REJECTION_COOLDOWN_MONTHS, 3)),
     statusWebhookSecrets: readSourceMap(process.env.INTEGRATION_STATUS_WEBHOOK_SECRETS),
     statusWebhookTimeoutMs: readNumber(process.env.INTEGRATION_STATUS_WEBHOOK_TIMEOUT_MS, 5000),
     statusWebhookUrls: readSourceMap(process.env.INTEGRATION_STATUS_WEBHOOK_URLS),

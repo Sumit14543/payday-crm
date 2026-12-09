@@ -1,5 +1,6 @@
 const { query } = require('../config/db');
 const { createTenantCache, createTenantState } = require('../utils/tenantCache');
+const { resolveIndianState } = require('../utils/indianState');
 
 const VALID_DISPOSITIONS = new Set([
   'Connected',
@@ -395,6 +396,10 @@ async function getCollectionReports() {
         r.loan_id AS loanId,
         COALESCE(MAX(NULLIF(c.name, '')), MAX(NULLIF(la.full_name, '')), MAX(NULLIF(cc.customer, '')), 'Borrower') AS customerName,
         COALESCE(MAX(NULLIF(c.phone, '')), MAX(NULLIF(la.mobile, '')), MAX(NULLIF(cc.phone, '')), '') AS phone,
+        COALESCE(MAX(NULLIF(la.email, '')), MAX(NULLIF(la.office_email, '')), MAX(NULLIF(c.email, '')), '') AS email,
+        COALESCE(MAX(NULLIF(la.office_address, '')), MAX(NULLIF(c.address, '')), '') AS address,
+        COALESCE(MAX(NULLIF(la.city, '')), '') AS city,
+        COALESCE(MAX(NULLIF(la.pincode, '')), '') AS pincode,
         r.amount AS amount,
         r.principal_component AS principalComponent,
         r.interest_component AS interestComponent,
@@ -436,6 +441,12 @@ async function getCollectionReports() {
     })),
     recentPayments: recentPayments.map((row) => ({
       ...row,
+      email: row.email || '',
+      state: resolveIndianState({
+        address: row.address || '',
+        city: row.city || '',
+        pincode: row.pincode || '',
+      }),
       amount: Number(row.amount || 0),
       principalComponent: Number(row.principalComponent || 0),
       interestComponent: Number(row.interestComponent || 0),

@@ -27,6 +27,7 @@ function errorHandler(err, req, res, next) {
   res.status(statusCode).json({
     success: false,
     message: clientMessage,
+    ...(statusCode < 500 && err.responseData && typeof err.responseData === 'object' ? err.responseData : {}),
   });
 }
 

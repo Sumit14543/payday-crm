@@ -86,6 +86,8 @@ type CollectionCase = {
   amountPaid?: number;
   todayPaid?: number;
   pan?: string;
+  city?: string;
+  state?: string;
   pincode?: string;
   customerId: string;
   customer: string;
@@ -520,7 +522,7 @@ export function LoanCollection() {
   // Today's & Monthly Collected Payments Modal State & Logic
   const [showTodayPaymentsModal, setShowTodayPaymentsModal] = useState(false);
   const [todayPaymentsFilter, setTodayPaymentsFilter] = useState<"today" | "month" | "all">("today");
-  const [reportsData, setReportsData] = useState<{ recentPayments?: Array<{ paymentId: number; loanId: string; customerName: string; phone: string; amount: number; principalComponent?: number; interestComponent?: number; receivedAt: string; status: string; reference: string }> } | null>(null);
+  const [reportsData, setReportsData] = useState<{ recentPayments?: Array<{ paymentId: number; loanId: string; customerName: string; phone: string; email?: string; state?: string; amount: number; principalComponent?: number; interestComponent?: number; receivedAt: string; status: string; reference: string }> } | null>(null);
   const [isReportsLoading, setIsReportsLoading] = useState(false);
 
   // Standalone Log Payment Dashboard States
@@ -1764,6 +1766,26 @@ export function LoanCollection() {
     URL.revokeObjectURL(url);
   };
 
+  const resolveCollectionState = (item: Partial<CollectionCase> | { state?: string; address?: string; city?: string; pincode?: string }) => {
+    const direct = String(item?.state || "").trim();
+    if (direct) return direct;
+    const text = `${item?.address || ""} ${item?.city || ""}`.trim();
+    if (text) {
+      const states = [
+        "Andaman and Nicobar Islands", "Dadra and Nagar Haveli and Daman and Diu", "Jammu and Kashmir",
+        "Arunachal Pradesh", "Himachal Pradesh", "Andhra Pradesh", "Madhya Pradesh", "Uttar Pradesh",
+        "West Bengal", "Tamil Nadu", "Chhattisgarh", "Maharashtra", "Uttarakhand", "Lakshadweep",
+        "Puducherry", "Chandigarh", "Jharkhand", "Karnataka", "Meghalaya", "Rajasthan", "Telangana",
+        "Nagaland", "Haryana", "Manipur", "Mizoram", "Tripura", "Gujarat", "Sikkim", "Kerala",
+        "Ladakh", "Odisha", "Punjab", "Assam", "Bihar", "Delhi", "Goa",
+      ];
+      for (const st of states) {
+        if (new RegExp(`\\b${st}\\b`, "i").test(text)) return st;
+      }
+    }
+    return "";
+  };
+
   const exportCollectionCsv = () => {
     const headers = [
       "S. No.",
@@ -1773,8 +1795,10 @@ export function LoanCollection() {
       "PAN",
       "Aadhaar",
       "Telephone No.",
+      "Email",
       "DOB (DDMMYYYY)",
       "Address",
+      "State",
       "Pin Code",
       "Reference 1 Name",
       "Reference 1 Phone",
@@ -1839,16 +1863,19 @@ export function LoanCollection() {
       const customerLastLogin = (item.lastLoginAt || (item as any).lastLogin)
         ? formatDateTime(item.lastLoginAt || (item as any).lastLogin)
         : "-";
+      const borrowerState = resolveCollectionState(item);
 
-      const baseInfo = [
+      const borrowerIdentity = [
         formattedMemberCode,
         item.borrowerName || item.customer || "",
         item.gender || "",
         item.pan || "",
         formattedAadhaar,
         formattedPhone,
+        item.email || "",
         formatDobCompact(item.dob),
         item.address || "",
+        borrowerState,
         item.pincode || "",
         item.reference1Name || "",
         item.reference1Phone ? `\t${item.reference1Phone}` : "",
@@ -1860,6 +1887,10 @@ export function LoanCollection() {
         item.reference2Address || "",
         item.loanId || "",
         item.loanType ? "Payday Loan" : "Payday Loan",
+      ];
+
+      const baseInfo = [
+        ...borrowerIdentity,
         String(item.principal || item.disbursementAmount || 0),
         String(item.disbursementAmount || 0),
         String(item.baseRepayment || item.totalDue || 0),
@@ -1882,25 +1913,7 @@ export function LoanCollection() {
           // (Principal, Disbursement, Base Repayment, Total Paid, Outstanding)
           // so that sum of columns in Excel is exact and not multiplied by number of part payments
           const rowInfo = pIdx === 0 ? baseInfo : [
-            formattedMemberCode,
-            item.borrowerName || item.customer || "",
-            item.gender || "",
-            item.pan || "",
-            formattedAadhaar,
-            formattedPhone,
-            formatDobCompact(item.dob),
-            item.address || "",
-            item.pincode || "",
-            item.reference1Name || "",
-            item.reference1Phone ? `\t${item.reference1Phone}` : "",
-            item.reference1Relation || "",
-            item.reference1Address || "",
-            item.reference2Name || "",
-            item.reference2Phone ? `\t${item.reference2Phone}` : "",
-            item.reference2Relation || "",
-            item.reference2Address || "",
-            item.loanId || "",
-            item.loanType ? "Payday Loan" : "Payday Loan",
+            ...borrowerIdentity,
             "0", // Principal (0 on subsequent rows to prevent double counting in Excel)
             "0", // Disbursement amount (0 on subsequent rows to prevent double counting in Excel)
             "0", // Base Repayment Amount (0 on subsequent rows to prevent double counting in Excel)
@@ -2054,6 +2067,8 @@ export function LoanCollection() {
                 const header = [
                   "S. No.",
                   "Borrower / Customer",
+                  "Email",
+                  "State",
                   "Loan ID",
                   "Amount Collected (INR)",
                   "Reference / UTR",
@@ -2061,16 +2076,23 @@ export function LoanCollection() {
                   "Status",
                   "Customer Last Login",
                 ];
-                const rows = displayPaymentsList.map((p, idx) => [
-                  String(idx + 1),
-                  p.customerName || "Borrower",
-                  p.loanId || "",
-                  String(p.amount || 0),
-                  p.reference || "N/A",
-                  p.receivedAt || "",
-                  p.status || "Received",
-                  (p as any).lastLoginAt ? formatDateTime((p as any).lastLoginAt) : "-",
-                ]);
+                const rows = displayPaymentsList.map((p, idx) => {
+                  const matchedCase = collections.find(
+                    (c) => String(c.loanId || "").toUpperCase() === String(p.loanId || "").toUpperCase()
+                  );
+                  return [
+                    String(idx + 1),
+                    p.customerName || "Borrower",
+                    p.email || matchedCase?.email || "",
+                    p.state || (matchedCase ? resolveCollectionState(matchedCase) : ""),
+                    p.loanId || "",
+                    String(p.amount || 0),
+                    p.reference || "N/A",
+                    p.receivedAt || "",
+                    p.status || "Received",
+                    (p as any).lastLoginAt ? formatDateTime((p as any).lastLoginAt) : "-",
+                  ];
+                });
                 const csvContent = "\uFEFF" + [header, ...rows]
                   .map((row) => row.map((cell) => `"${String(cell || "").replace(/"/g, '""')}"`).join(","))
                   .join("\n");
@@ -3236,6 +3258,7 @@ if (isLogPaymentPage) {
                   "Borrower Name",
                   "Phone",
                   "Email",
+                  "State",
                   "Customer ID",
                   "Loan ID",
                   "Disbursed Amount",
@@ -3287,13 +3310,17 @@ if (isLogPaymentPage) {
                   const customerLastLogin = (c.lastLoginAt || (c as any).lastLogin)
                     ? formatDateTime(c.lastLoginAt || (c as any).lastLogin)
                     : "-";
-
-                  const base = [
+                  const borrowerPrefix = [
                     c.borrowerName || c.customer || "",
                     formattedPhone,
                     c.email || "",
+                    resolveCollectionState(c),
                     formattedMember,
                     c.loanId || "",
+                  ];
+
+                  const base = [
+                    ...borrowerPrefix,
                     String(c.disbursementAmount || c.principal || 0),
                     String(c.baseRepayment || c.totalDue || 0),
                     displayAmountPaid,
@@ -3317,11 +3344,7 @@ if (isLogPaymentPage) {
                       const rowBase = pIdx === 0
                         ? (isCollectedTodayFilter
                             ? [
-                                c.borrowerName || c.customer || "",
-                                formattedPhone,
-                                c.email || "",
-                                formattedMember,
-                                c.loanId || "",
+                                ...borrowerPrefix,
                                 String(c.disbursementAmount || c.principal || 0),
                                 String(c.baseRepayment || c.totalDue || 0),
                                 String(p.amount || 0),
@@ -3331,11 +3354,7 @@ if (isLogPaymentPage) {
                               ]
                             : base)
                         : [
-                            c.borrowerName || c.customer || "",
-                            formattedPhone,
-                            c.email || "",
-                            formattedMember,
-                            c.loanId || "",
+                            ...borrowerPrefix,
                             "0", // Disbursed Amount (0 on subsequent rows to prevent double counting in Excel)
                             "0", // Total Due (0 on subsequent rows to prevent double counting in Excel)
                             isCollectedTodayFilter ? String(p.amount || 0) : "0", // Total Amount Paid (0 on subsequent rows to prevent double counting in Excel)

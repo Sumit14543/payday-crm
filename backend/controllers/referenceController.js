@@ -3,6 +3,7 @@ const collectionModel = require('../models/collectionModel');
 const { createTenantCache } = require('../utils/tenantCache');
 const { success } = require('../utils/http');
 const { normalizeAadhaarResponse } = require('../services/aadhaarService');
+const { resolveIndianState } = require('../utils/indianState');
 
 function normLoan(val) {
   return String(val || '').toUpperCase().replace(/[\s\-_]/g, '').replace(/^LN/, '');
@@ -597,6 +598,7 @@ async function loadCollectionRows() {
       aadhaar: la?.aadhaar_masked || la?.aadhaar_number || aadhaar?.aadhaar_masked || '',
       dob: dobFormatted,
       address,
+      city: la?.city || '',
       pincode: la?.pincode || '',
       rawResponse: aadhaar?.raw_response || '',
       sourcePayload: la?.source_payload || '',
@@ -669,9 +671,17 @@ async function loadCollectionRows() {
     const designation = r.designation || payload.designation || payload.jobTitle || payload.job_title || payload.occupation || '';
     const fatherName = norm.fatherName || payload.fatherName || payload.father_name || cleanCareOf || careOfFromAddress;
     const careOf = careOfRaw || (careOfFromAddress ? `C/O ${careOfFromAddress}` : '');
+    const state = resolveIndianState({
+      address: r.address || norm.address || '',
+      city: r.city || payload.city || '',
+      pincode: r.pincode || payload.pincode || '',
+      rawAadhaar,
+      sourcePayload: payload,
+    });
     const out = {
       ...r,
       email: email || '',
+      state: state || '',
       companyName: companyName || '',
       designation: designation || '',
       experienceYears: experienceYears || '',

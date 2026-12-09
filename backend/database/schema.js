@@ -442,6 +442,7 @@ async function migrate() {
       ingested_at DATETIME DEFAULT NULL,
       status ENUM('draft','submitted','review','approved','rejected','disbursed','closed','documents_pending','not_connected','send_to_credit') DEFAULT 'draft',
       is_active_application TINYINT(1) NOT NULL DEFAULT 1,
+      rejected_at DATETIME DEFAULT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_loan_applications_application_id (application_id),
@@ -1226,6 +1227,7 @@ async function migrate() {
   await ensureColumn('loan_applications', 'source_payload', 'source_payload LONGTEXT DEFAULT NULL');
   await ensureColumn('loan_applications', 'ingested_at', 'ingested_at DATETIME DEFAULT NULL');
   await ensureColumn('loan_applications', 'is_active_application', 'is_active_application TINYINT(1) NOT NULL DEFAULT 1');
+  await ensureColumn('loan_applications', 'rejected_at', 'rejected_at DATETIME DEFAULT NULL');
   await ensureColumn('loan_applications', 'dob', 'dob DATE DEFAULT NULL');
   await ensureColumn('loan_applications', 'uan_number', 'uan_number VARCHAR(50) DEFAULT NULL');
   await ensureColumn('loan_applications', 'aadhaar_number', 'aadhaar_number VARCHAR(12) DEFAULT NULL');
@@ -1262,6 +1264,7 @@ async function migrate() {
   await ensureIndex('loan_applications', 'idx_loan_applications_source', 'INDEX idx_loan_applications_source (source_system, source_lead_id)');
   await ensureIndex('loan_applications', 'idx_loan_applications_source_status', 'INDEX idx_loan_applications_source_status (source_status)');
   await ensureIndex('loan_applications', 'idx_loan_applications_active_lookup', 'INDEX idx_loan_applications_active_lookup (is_active_application, mobile, email, pan_number, aadhaar_number)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_status_rejected', 'INDEX idx_loan_applications_status_rejected (status, rejected_at)');
   await ensureIndex('loan_applications', 'uq_loan_applications_source_lead', 'UNIQUE KEY uq_loan_applications_source_lead (source_system, source_lead_id)');
   if (process.env.RUN_LEGACY_REPAIRS === 'true') {
     await repairUnworkedImportedLeadStatuses();

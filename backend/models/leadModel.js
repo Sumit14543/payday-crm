@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { UPLOADS_ROOT } = require('../config/uploads');
+const { config } = require('../config/env');
 const { query } = require('../config/db');
 const { clean, generateApplicationId, likeParams } = require('../utils/strings');
 const crmUserModel = require('./crmUserModel');
@@ -832,8 +833,8 @@ async function create(payload) {
       loan_purpose, company_name, designation, office_email, office_address,
       reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
       reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code,
-      priority, assigned_to, status, is_active_application
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      priority, assigned_to, status, is_active_application, rejected_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'rejected' THEN CURRENT_TIMESTAMP ELSE NULL END)
   `, [
     applicationId,
     payload.loanType || 'payday',
@@ -872,25 +873,35 @@ async function create(payload) {
     assignedTo,
     dbStatus,
     isActiveApplicationStatus(dbStatus) ? 1 : 0,
+    dbStatus,
   ]);
 
   return findById(applicationId);
 }
 
 function activeLookupClauses(payload = {}) {
+  const rawPhone = clean(payload.phone || payload.mobile || '');
+  const phoneDigits = rawPhone.replace(/\D/g, '');
+  const last10Phone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : '';
   const lookup = {
-    phone: clean(payload.phone || payload.mobile || ''),
+    phone: rawPhone,
+    last10Phone,
     email: clean(payload.email || '').toLowerCase(),
-    pan: clean(payload.pan || payload.panNumber || '').toUpperCase(),
-    aadhaar: clean(payload.aadhaar || payload.aadhaarNumber || payload.aadhaarUniqueId || payload.aadhaarUid || ''),
+    pan: clean(payload.pan || payload.panNumber || '').replace(/\s+/g, '').toUpperCase(),
+    aadhaar: clean(payload.aadhaar || payload.aadhaarNumber || payload.aadhaarUniqueId || payload.aadhaarUid || '').replace(/\s+/g, ''),
   };
 
   const clauses = [];
   const params = [];
 
   if (lookup.phone) {
-    clauses.push('mobile = ?');
-    params.push(lookup.phone);
+    if (lookup.last10Phone && lookup.last10Phone !== lookup.phone) {
+      clauses.push('mobile IN (?, ?)');
+      params.push(lookup.phone, lookup.last10Phone);
+    } else {
+      clauses.push('mobile = ?');
+      params.push(lookup.phone);
+    }
   }
   if (lookup.email) {
     clauses.push('email = ?');
@@ -906,6 +917,99 @@ function activeLookupClauses(payload = {}) {
   }
 
   return { clauses, params };
+}
+
+function rejectionCooldownMonths(options = {}) {
+  const value = options.cooldownMonths !== undefined
+    ? Number(options.cooldownMonths)
+    : Number(config.integrations?.rejectionCooldownMonths ?? 3);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function formatCooldownDate(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+function buildRejectionCooldownDetails(row, cooldownMonths) {
+  if (!row) return null;
+  const rejectedDate = row.rejectedAt ? new Date(row.rejectedAt) : null;
+  const reapplyDate = row.reapplyAfter
+    ? new Date(row.reapplyAfter)
+    : (rejectedDate && !Number.isNaN(rejectedDate.getTime())
+      ? new Date(new Date(rejectedDate).setMonth(rejectedDate.getMonth() + cooldownMonths))
+      : null);
+  const rejectedAt = rejectedDate && !Number.isNaN(rejectedDate.getTime()) ? rejectedDate.toISOString() : null;
+  const reapplyAfter = reapplyDate && !Number.isNaN(reapplyDate.getTime()) ? reapplyDate.toISOString() : null;
+  const formattedDate = reapplyAfter ? formatCooldownDate(reapplyAfter) : '';
+  const message = formattedDate
+    ? `Your previous loan application was rejected. You can reapply after ${formattedDate}.`
+    : `Your previous loan application was rejected. You can reapply after ${cooldownMonths} months.`;
+
+  return {
+    id: row.applicationId || '',
+    rawId: row.id !== undefined && row.id !== null ? String(row.id) : '',
+    status: row.status || 'rejected',
+    sourceStatus: row.sourceStatus || '',
+    rejectedAt,
+    reapplyAfter,
+    cooldownMonths,
+    message,
+  };
+}
+
+function createRejectionCooldownError(rejection) {
+  const error = new Error(rejection.message);
+  error.statusCode = 409;
+  error.publicMessage = rejection.message;
+  error.responseData = {
+    exists: true,
+    blocked: true,
+    reason: 'RECENTLY_REJECTED',
+    rejectedAt: rejection.rejectedAt,
+    reapplyAfter: rejection.reapplyAfter,
+    cooldownMonths: rejection.cooldownMonths,
+  };
+  return error;
+}
+
+async function findRecentRejectedApplication(payload = {}, options = {}) {
+  const cooldownMonths = rejectionCooldownMonths(options);
+  if (!cooldownMonths) return null;
+
+  const { clauses, params } = activeLookupClauses(payload);
+  if (!clauses.length) return null;
+
+  const rows = await query(`
+    SELECT
+      id,
+      application_id AS applicationId,
+      status,
+      COALESCE(source_status, '') AS sourceStatus,
+      COALESCE(rejected_at, updated_at) AS rejectedAt,
+      DATE_ADD(COALESCE(rejected_at, updated_at), INTERVAL ? MONTH) AS reapplyAfter
+    FROM loan_applications
+    WHERE (${clauses.join(' OR ')})
+      AND (
+        LOWER(status) = 'rejected'
+        OR (
+          LOWER(status) NOT IN ('approved', 'disbursed', 'closed')
+          AND LOWER(COALESCE(source_status, '')) IN ('rejected', 'lost')
+        )
+      )
+      AND COALESCE(rejected_at, updated_at) >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH)
+    ORDER BY COALESCE(rejected_at, updated_at) DESC, id DESC
+    LIMIT 1
+  `, [cooldownMonths, ...params, cooldownMonths]);
+
+  if (!rows.length) return null;
+  return buildRejectionCooldownDetails(rows[0], cooldownMonths);
 }
 
 async function findActiveApplication(payload = {}) {
@@ -1120,19 +1224,44 @@ async function upsertFromSource(payload = {}) {
   const sourceReferences = normalizeSourceReferences(payload);
   const primaryReference = sourceReferences.find((reference) => reference.referenceType === 'primary') || {};
   const secondaryReference = sourceReferences.find((reference) => reference.referenceType === 'secondary') || {};
+  const cooldownMonths = rejectionCooldownMonths();
   const existingRows = (sourceSystem && sourceLeadId) ? await query(`
-    SELECT application_id AS applicationId
+    SELECT
+      id,
+      application_id AS applicationId,
+      status,
+      COALESCE(source_status, '') AS sourceStatus,
+      COALESCE(rejected_at, updated_at) AS rejectedAt,
+      DATE_ADD(COALESCE(rejected_at, updated_at), INTERVAL ? MONTH) AS reapplyAfter,
+      CASE
+        WHEN COALESCE(rejected_at, updated_at) >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH) THEN 1
+        ELSE 0
+      END AS withinCooldown
     FROM loan_applications
     WHERE source_system = ? AND source_lead_id = ?
     LIMIT 1
-  `, [sourceSystem, sourceLeadId]) : [];
-  if (!existingRows.length) {
+  `, [cooldownMonths, cooldownMonths, sourceSystem, sourceLeadId]) : [];
+  if (existingRows.length) {
+    const existing = existingRows[0];
+    const existingStatus = String(existing.status || '').toLowerCase();
+    const existingSourceStatus = String(existing.sourceStatus || '').toLowerCase();
+    const isRejectedRow = existingStatus === 'rejected'
+      || (!['approved', 'disbursed', 'closed'].includes(existingStatus) && ['rejected', 'lost'].includes(existingSourceStatus));
+    if (cooldownMonths > 0 && isRejectedRow && Number(existing.withinCooldown) === 1) {
+      throw createRejectionCooldownError(buildRejectionCooldownDetails(existing, cooldownMonths));
+    }
+  } else {
     const activeApplication = await findActiveApplication(payload);
     if (activeApplication) {
       const error = new Error('You already have an active application.');
       error.statusCode = 409;
       error.publicMessage = error.message;
       throw error;
+    }
+
+    const recentRejection = await findRecentRejectedApplication(payload);
+    if (recentRejection) {
+      throw createRejectionCooldownError(recentRejection);
     }
   }
 
@@ -1289,11 +1418,19 @@ async function updateStatus(id, status) {
   const lead = await findById(id);
   if (!lead) return null;
 
-  await query('UPDATE loan_applications SET status = ?, is_active_application = ? WHERE id = ?', [
-    dbStatus,
-    isActiveApplicationStatus(dbStatus) ? 1 : 0,
-    lead.rawId,
-  ]);
+  await query(
+    `UPDATE loan_applications
+     SET status = ?,
+         is_active_application = ?,
+         rejected_at = CASE WHEN ? = 'rejected' THEN COALESCE(rejected_at, CURRENT_TIMESTAMP) ELSE NULL END
+     WHERE id = ?`,
+    [
+      dbStatus,
+      isActiveApplicationStatus(dbStatus) ? 1 : 0,
+      dbStatus,
+      lead.rawId,
+    ],
+  );
   try {
     const telecallerModel = require('./telecallerModel');
     if (telecallerModel && typeof telecallerModel.invalidateWorkbenchCache === 'function') {
@@ -1344,6 +1481,8 @@ async function updateOperations(id, payload = {}) {
     params.push(dbStatus);
     updates.push('is_active_application = ?');
     params.push(isActiveApplicationStatus(dbStatus) ? 1 : 0);
+    updates.push("rejected_at = CASE WHEN ? = 'rejected' THEN COALESCE(rejected_at, CURRENT_TIMESTAMP) ELSE NULL END");
+    params.push(dbStatus);
   }
 
   if (priority !== undefined) {
@@ -1962,6 +2101,7 @@ module.exports = {
   create,
   findAll,
   findActiveApplication,
+  findRecentRejectedApplication,
   checkActiveLoanOrApplication,
   findById,
   getDuplicateLeads,

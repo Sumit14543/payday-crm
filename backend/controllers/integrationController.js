@@ -14,6 +14,18 @@ const { notFound, success } = require('../utils/http');
 
 const SUCCESS_REPAYMENT_STATUSES = new Set(['captured', 'paid', 'received', 'settled', 'success', 'successful']);
 
+function rejectionCooldownResponse(rejection) {
+  return {
+    exists: true,
+    blocked: true,
+    reason: 'RECENTLY_REJECTED',
+    rejectedAt: rejection.rejectedAt,
+    reapplyAfter: rejection.reapplyAfter,
+    cooldownMonths: rejection.cooldownMonths,
+    message: rejection.message,
+  };
+}
+
 async function checkActiveApplication(req, res) {
   const payload = req.body || {};
   const rows = await leadModel.checkActiveLoanOrApplication(payload);
@@ -44,6 +56,11 @@ async function checkActiveApplication(req, res) {
       exists: true,
       message: 'Application already exists',
     });
+  }
+
+  const recentRejection = await leadModel.findRecentRejectedApplication(payload);
+  if (recentRejection) {
+    return res.json(rejectionCooldownResponse(recentRejection));
   }
 
   return res.json({ exists: false });
@@ -87,6 +104,14 @@ async function createWebsiteLead(req, res) {
     return res.status(409).json({
       exists: true,
       message: 'You already have an active application.',
+    });
+  }
+
+  const recentRejection = await leadModel.findRecentRejectedApplication(requestPayload);
+  if (recentRejection) {
+    return res.status(409).json({
+      success: false,
+      ...rejectionCooldownResponse(recentRejection),
     });
   }
 

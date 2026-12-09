@@ -2128,7 +2128,10 @@ async function createCallLog(lead, payload = {}) {
   if (['Not interested', 'Duplicate', 'Wrong number', 'Language issue'].includes(disp)) {
     await query(`
       UPDATE loan_applications
-      SET status = 'rejected', updated_at = CURRENT_TIMESTAMP
+      SET status = 'rejected',
+          is_active_application = 0,
+          rejected_at = COALESCE(rejected_at, CURRENT_TIMESTAMP),
+          updated_at = CURRENT_TIMESTAMP
       WHERE (id = ? OR application_id = ?) AND status NOT IN ('disbursed', 'closed')
     `, [leadId, applicationId]);
   } else if (['Connected', 'Callback requested', 'Interested'].includes(disp)) {
