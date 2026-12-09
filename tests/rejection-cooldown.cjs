@@ -362,4 +362,9 @@ test('missing rejected_at column auto-provisions schema and falls back cleanly w
 
   await fallbackModel.updateOperations('APP-88', { status: 'Lost', assignedTo: 'Bharti' });
   assert.ok(calls.some((c) => c.sql.startsWith('UPDATE loan_applications SET status = ?, is_active_application = ?') && !c.sql.includes('rejected_at')));
+
+  // updateContactInfo works cleanly for email/phone updates (used by sanction revision & credit decision)
+  const updatedContactLead = await fallbackModel.updateContactInfo('APP-88', { email: 'NEW@Example.com', phone: '9876543210' });
+  assert.ok(updatedContactLead);
+  assert.ok(calls.some((c) => c.sql === 'UPDATE loan_applications SET email = ?, mobile = ? WHERE id = ?'));
 });

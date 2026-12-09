@@ -1657,27 +1657,8 @@ async function updateContactInfo(id, { email, phone }) {
 
   if (!updates.length) return lead;
 
-  const runOpsUpdate = (updateClauses, updateParams) => {
-    const finalParams = [...updateParams, lead.rawId];
-    return query(`UPDATE loan_applications SET ${updateClauses.join(', ')} WHERE id = ?`, finalParams);
-  };
-
-  if (dbStatus !== undefined) {
-    const fallbackUpdates = [
-      ...updatesWithoutRejectedAt,
-      ...updates.slice(3),
-    ];
-    const fallbackParams = [
-      ...paramsWithoutRejectedAt,
-      ...params.slice(3),
-    ];
-    await runWithRejectedAtFallback(
-      () => runOpsUpdate(updates, params),
-      () => runOpsUpdate(fallbackUpdates, fallbackParams),
-    );
-  } else {
-    await runOpsUpdate(updates, params);
-  }
+  params.push(lead.rawId);
+  await query(`UPDATE loan_applications SET ${updates.join(', ')} WHERE id = ?`, params);
   return findById(id);
 }
 
