@@ -87,10 +87,10 @@ const publicLeadLimiter = rateLimit({
   handler: createRateLimitHandler('Too many lead submission requests. Please try again in 15 minutes.', 900),
 });
 
-// 5. Document Upload limiter: 10 uploads per 15 minutes per IP
+// 5. Document Upload limiter: 60 uploads per 15 minutes per IP (supports batched multi-document submissions)
 const publicUploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   handler: async (req, res) => {

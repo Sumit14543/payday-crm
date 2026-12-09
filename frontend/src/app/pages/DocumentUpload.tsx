@@ -48,6 +48,47 @@ const formatBytes = (bytes: number) => {
 const isImageFile = (file?: File | null) => Boolean(file?.type.startsWith("image/"));
 const isVideoFile = (file?: File | null) => Boolean(file?.type.startsWith("video/"));
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const IMAGE_COMPRESS_THRESHOLD_BYTES = 1.2 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 2000;
+const MAX_BATCH_BYTES = 2.5 * 1024 * 1024;
+const MAX_BATCH_FILES = 3;
+const SAFE_PROXY_FILE_BYTES = 4.5 * 1024 * 1024;
+
+async function compressImageForUpload(file: File): Promise<File> {
+  if (!isImageFile(file) || file.size <= IMAGE_COMPRESS_THRESHOLD_BYTES || typeof document === "undefined") {
+    return file;
+  }
+
+  let objectUrl = "";
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Image decode failed"));
+      img.src = objectUrl;
+    });
+
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(image.width || 1, image.height || 1));
+    const width = Math.max(1, Math.round((image.width || 1) * scale));
+    const height = Math.max(1, Math.round((image.height || 1) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return file;
+    context.drawImage(image, 0, 0, width, height);
+
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    const stem = file.name.replace(/\.[^.]+$/, "") || "document";
+    return new File([blob], `${stem}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
+  } catch {
+    return file;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
 const ALLOWED_UPLOAD_TYPES = new Set([
   "application/pdf",
   "application/octet-stream",
@@ -81,6 +122,7 @@ export function DocumentUpload() {
   const activePreviewUrlRef = useRef("");
   const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ completed: number; total: number } | null>(null);
   const [error, setError] = useState("");
 
   // Video recording states and refs
@@ -382,29 +424,74 @@ export function DocumentUpload() {
       return;
     }
 
+    let currentBatch: Array<{ item: DocumentUploadItem; file: File }> = [];
     try {
       setIsUploading(true);
       setError("");
-      const body = new FormData();
-      pendingRequests.forEach((item) => {
-        const file = files[item.id];
-        if (file) {
-          body.append(`document_${item.id}`, file);
+      const prepared: Array<{ item: DocumentUploadItem; file: File }> = [];
+      for (const item of pendingRequests) {
+        const selected = files[item.id];
+        if (selected) {
+          prepared.push({ item, file: await compressImageForUpload(selected) });
         }
-      });
-      const updatedRequest = await apiPostForm<DocumentUploadRequest>(`/document-upload/${encodeURIComponent(token)}`, body);
-      setRequest(updatedRequest);
-      setFiles({});
+      }
+
+      const batches: Array<Array<{ item: DocumentUploadItem; file: File }>> = [];
+      let batch: Array<{ item: DocumentUploadItem; file: File }> = [];
+      let batchBytes = 0;
+      for (const entry of prepared) {
+        if (
+          batch.length > 0 &&
+          (batch.length >= MAX_BATCH_FILES || batchBytes + entry.file.size > MAX_BATCH_BYTES)
+        ) {
+          batches.push(batch);
+          batch = [];
+          batchBytes = 0;
+        }
+        batch.push(entry);
+        batchBytes += entry.file.size;
+      }
+      if (batch.length > 0) batches.push(batch);
+
+      let uploadedCount = 0;
+      const totalCount = prepared.length;
+      setUploadProgress({ completed: 0, total: totalCount });
+
+      let latestRequest: DocumentUploadRequest | null = null;
+      for (const chunk of batches) {
+        currentBatch = chunk;
+        const body = new FormData();
+        chunk.forEach(({ item, file }) => {
+          body.append(`document_${item.id}`, file);
+        });
+        latestRequest = await apiPostForm<DocumentUploadRequest>(`/document-upload/${encodeURIComponent(token)}`, body);
+        uploadedCount += chunk.length;
+        setUploadProgress({ completed: uploadedCount, total: totalCount });
+        setRequest(latestRequest);
+        setFiles((previous) => {
+          const next = { ...previous };
+          chunk.forEach(({ item }) => { delete next[item.id]; });
+          return next;
+        });
+      }
+
       if (activePreviewUrlRef.current) URL.revokeObjectURL(activePreviewUrlRef.current);
       activePreviewUrlRef.current = "";
       setActivePreview(null);
       toast.success("Documents uploaded successfully");
     } catch (uploadError) {
-      const message = uploadError instanceof Error ? uploadError.message : "Unable to upload documents";
+      const rawMessage = uploadError instanceof Error ? uploadError.message : "Unable to upload documents";
+      const oversizedEntry = currentBatch.find((entry) => entry.file.size > SAFE_PROXY_FILE_BYTES);
+      const message = /failed to fetch/i.test(rawMessage)
+        ? oversizedEntry
+          ? `"${oversizedEntry.file.name}" (${formatBytes(oversizedEntry.file.size)}) exceeds the server upload proxy limit (~5 MB). Please compress it below 4 MB and try again.`
+          : "Network upload interrupted. Please check your connection and try again (already uploaded files are saved)."
+        : rawMessage;
       setError(message);
       toast.error(message);
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -657,7 +744,11 @@ export function DocumentUpload() {
                           className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {isUploading && <Loader2 className="h-4 w-4 animate-spin" />}
-                          {isUploading ? "Uploading..." : `Upload ${pendingRequests.length} Document${pendingRequests.length === 1 ? "" : "s"}`}
+                          {isUploading
+                            ? uploadProgress && uploadProgress.total > 0
+                              ? `Uploading ${uploadProgress.completed} of ${uploadProgress.total}...`
+                              : "Uploading..."
+                            : `Upload ${pendingRequests.length} Document${pendingRequests.length === 1 ? "" : "s"}`}
                         </button>
                       </div>
                     </form>

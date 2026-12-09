@@ -5,7 +5,7 @@ const MAX_DRAIN_BYTES = 25 * 1024 * 1024;
  * (400/410/429) so reverse proxies (Apache/LiteSpeed) do not convert early
  * responses on streaming multipart uploads into 502 Bad Gateway.
  */
-function drainRequest(req, timeoutMs = 5000) {
+function drainRequest(req, timeoutMs = 20000) {
   if (!req || req.readableEnded || req.complete) return Promise.resolve();
   if (!['POST', 'PUT', 'PATCH'].includes(String(req.method || '').toUpperCase())) return Promise.resolve();
 
