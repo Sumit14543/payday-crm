@@ -283,3 +283,83 @@ test('errorHandler forwards structured responseData on 4xx errors and hides it o
   assert.equal(res500.statusCode, 500);
   assert.equal(res500.body.secret, undefined);
 });
+
+test('missing rejected_at column auto-provisions schema and falls back cleanly without 500', async () => {
+  let schemaEnsured = 0;
+  let columnExists = false;
+  const calls = [];
+  const db = {
+    query: async (sql, params = []) => {
+      const normalized = sql.replace(/\s+/g, ' ').trim();
+      calls.push({ sql: normalized, params });
+      if (/FROM loan_applications/.test(normalized) && !/DATE_SUB/.test(normalized)) {
+        return [{ id: 'APP-88', rawId: '88', status: 'Document Collection', assignedTo: 'Bharti' }];
+      }
+      if (normalized.includes('rejected_at') && !columnExists) {
+        const err = new Error("Unknown column 'rejected_at' in 'field list'");
+        err.code = 'ER_BAD_FIELD_ERROR';
+        throw err;
+      }
+      return [];
+    },
+  };
+
+  const model = load('backend/models/leadModel.js', {
+    fs: {},
+    '../config/uploads': { UPLOADS_ROOT: 'D:\\uploads' },
+    '../config/env': { config: { integrations: { rejectionCooldownMonths: 3 } } },
+    '../config/db': db,
+    '../database/schema': {
+      ensureRejectionCooldownColumns: async () => {
+        schemaEnsured += 1;
+        columnExists = true;
+      },
+    },
+    '../utils/strings': {
+      clean: (v) => String(v || '').trim(),
+      generateApplicationId: async () => 'APP-TEST-001',
+      likeParams: (v) => `%${String(v || '').trim()}%`,
+    },
+    './crmUserModel': {
+      listActiveTelecallers: async () => ['Bharti'],
+      getNextRoundRobinTelecaller: async () => 'Bharti',
+    },
+    './telecallerModel': {
+      invalidateWorkbenchCache: () => {},
+    },
+  });
+
+  // Auto-provision succeeds on retry
+  await model.updateOperations('APP-88', { status: 'Lost', assignedTo: 'Bharti' });
+  assert.equal(schemaEnsured, 1);
+  assert.ok(calls.some((c) => c.sql.startsWith('UPDATE loan_applications SET status = ?') && c.sql.includes('rejected_at')));
+
+  // Even if ALTER TABLE fails/is denied and column remains missing, fallback succeeds without throwing 500
+  columnExists = false;
+  const fallbackModel = load('backend/models/leadModel.js', {
+    fs: {},
+    '../config/uploads': { UPLOADS_ROOT: 'D:\\uploads' },
+    '../config/env': { config: { integrations: { rejectionCooldownMonths: 3 } } },
+    '../config/db': db,
+    '../database/schema': {
+      ensureRejectionCooldownColumns: async () => {
+        schemaEnsured += 1;
+      },
+    },
+    '../utils/strings': {
+      clean: (v) => String(v || '').trim(),
+      generateApplicationId: async () => 'APP-TEST-001',
+      likeParams: (v) => `%${String(v || '').trim()}%`,
+    },
+    './crmUserModel': {
+      listActiveTelecallers: async () => ['Bharti'],
+      getNextRoundRobinTelecaller: async () => 'Bharti',
+    },
+    './telecallerModel': {
+      invalidateWorkbenchCache: () => {},
+    },
+  });
+
+  await fallbackModel.updateOperations('APP-88', { status: 'Lost', assignedTo: 'Bharti' });
+  assert.ok(calls.some((c) => c.sql.startsWith('UPDATE loan_applications SET status = ?, is_active_application = ?') && !c.sql.includes('rejected_at')));
+});

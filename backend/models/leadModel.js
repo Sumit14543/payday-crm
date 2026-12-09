@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const { UPLOADS_ROOT } = require('../config/uploads');
-const { config } = require('../config/env');
 const { query } = require('../config/db');
 const { clean, generateApplicationId, likeParams } = require('../utils/strings');
 const crmUserModel = require('./crmUserModel');
@@ -816,6 +815,29 @@ async function autoAssignUnassignedLeads() {
   }
 }
 
+function isMissingRejectedAtError(err) {
+  const message = String(err?.message || '');
+  return (err?.code === 'ER_BAD_FIELD_ERROR' || /Unknown column/i.test(message)) && /rejected_at/i.test(message);
+}
+
+async function runWithRejectedAtFallback(primaryFn, fallbackFn) {
+  try {
+    return await primaryFn();
+  } catch (err) {
+    if (!isMissingRejectedAtError(err)) throw err;
+    try {
+      const { ensureRejectionCooldownColumns } = require('../database/schema');
+      await ensureRejectionCooldownColumns();
+      return await primaryFn();
+    } catch (retryErr) {
+      if (!isMissingRejectedAtError(retryErr) || typeof fallbackFn !== 'function') {
+        throw retryErr;
+      }
+      return await fallbackFn();
+    }
+  }
+}
+
 async function create(payload) {
   await autoAssignUnassignedLeads();
   const applicationId = await generateApplicationId(payload.sourceSystem);
@@ -826,16 +848,7 @@ async function create(payload) {
     assignedTo = await getNextRoundRobinTelecaller();
   }
 
-  await query(`
-    INSERT INTO loan_applications (
-      application_id, loan_type, full_name, mobile, email, dob, pan_number, uan_number,
-      aadhaar_number, aadhaar_unique_id, aadhaar_verified, aadhaar_masked, employment_status, monthly_income, city, pincode, loan_amount,
-      loan_purpose, company_name, designation, office_email, office_address,
-      reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
-      reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code,
-      priority, assigned_to, status, is_active_application, rejected_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'rejected' THEN CURRENT_TIMESTAMP ELSE NULL END)
-  `, [
+  const baseValues = [
     applicationId,
     payload.loanType || 'payday',
     clean(payload.name),
@@ -873,8 +886,30 @@ async function create(payload) {
     assignedTo,
     dbStatus,
     isActiveApplicationStatus(dbStatus) ? 1 : 0,
-    dbStatus,
-  ]);
+  ];
+
+  await runWithRejectedAtFallback(
+    () => query(`
+      INSERT INTO loan_applications (
+        application_id, loan_type, full_name, mobile, email, dob, pan_number, uan_number,
+        aadhaar_number, aadhaar_unique_id, aadhaar_verified, aadhaar_masked, employment_status, monthly_income, city, pincode, loan_amount,
+        loan_purpose, company_name, designation, office_email, office_address,
+        reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
+        reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code,
+        priority, assigned_to, status, is_active_application, rejected_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'rejected' THEN CURRENT_TIMESTAMP ELSE NULL END)
+    `, [...baseValues, dbStatus]),
+    () => query(`
+      INSERT INTO loan_applications (
+        application_id, loan_type, full_name, mobile, email, dob, pan_number, uan_number,
+        aadhaar_number, aadhaar_unique_id, aadhaar_verified, aadhaar_masked, employment_status, monthly_income, city, pincode, loan_amount,
+        loan_purpose, company_name, designation, office_email, office_address,
+        reference1_name, reference1_mobile, reference1_relation, reference2_name, reference2_mobile,
+        reference2_relation, bank_name, branch_name, account_holder, account_number, ifsc_code,
+        priority, assigned_to, status, is_active_application
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `, baseValues),
+  );
 
   return findById(applicationId);
 }
@@ -920,9 +955,18 @@ function activeLookupClauses(payload = {}) {
 }
 
 function rejectionCooldownMonths(options = {}) {
+  let configured = 3;
+  try {
+    const { config } = require('../config/env');
+    if (config?.integrations?.rejectionCooldownMonths !== undefined) {
+      configured = Number(config.integrations.rejectionCooldownMonths);
+    }
+  } catch {
+    configured = Number(process.env.REJECTION_COOLDOWN_MONTHS ?? 3);
+  }
   const value = options.cooldownMonths !== undefined
     ? Number(options.cooldownMonths)
-    : Number(config.integrations?.rejectionCooldownMonths ?? 3);
+    : configured;
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
@@ -986,14 +1030,14 @@ async function findRecentRejectedApplication(payload = {}, options = {}) {
   const { clauses, params } = activeLookupClauses(payload);
   if (!clauses.length) return null;
 
-  const rows = await query(`
+  const buildQuery = (tsExpr) => query(`
     SELECT
       id,
       application_id AS applicationId,
       status,
       COALESCE(source_status, '') AS sourceStatus,
-      COALESCE(rejected_at, updated_at) AS rejectedAt,
-      DATE_ADD(COALESCE(rejected_at, updated_at), INTERVAL ? MONTH) AS reapplyAfter
+      ${tsExpr} AS rejectedAt,
+      DATE_ADD(${tsExpr}, INTERVAL ? MONTH) AS reapplyAfter
     FROM loan_applications
     WHERE (${clauses.join(' OR ')})
       AND (
@@ -1003,10 +1047,15 @@ async function findRecentRejectedApplication(payload = {}, options = {}) {
           AND LOWER(COALESCE(source_status, '')) IN ('rejected', 'lost')
         )
       )
-      AND COALESCE(rejected_at, updated_at) >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH)
-    ORDER BY COALESCE(rejected_at, updated_at) DESC, id DESC
+      AND ${tsExpr} >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH)
+    ORDER BY ${tsExpr} DESC, id DESC
     LIMIT 1
   `, [cooldownMonths, ...params, cooldownMonths]);
+
+  const rows = await runWithRejectedAtFallback(
+    () => buildQuery('COALESCE(rejected_at, updated_at)'),
+    () => buildQuery('updated_at'),
+  );
 
   if (!rows.length) return null;
   return buildRejectionCooldownDetails(rows[0], cooldownMonths);
@@ -1225,22 +1274,29 @@ async function upsertFromSource(payload = {}) {
   const primaryReference = sourceReferences.find((reference) => reference.referenceType === 'primary') || {};
   const secondaryReference = sourceReferences.find((reference) => reference.referenceType === 'secondary') || {};
   const cooldownMonths = rejectionCooldownMonths();
-  const existingRows = (sourceSystem && sourceLeadId) ? await query(`
+  const fetchExistingBySource = (tsExpr) => query(`
     SELECT
       id,
       application_id AS applicationId,
       status,
       COALESCE(source_status, '') AS sourceStatus,
-      COALESCE(rejected_at, updated_at) AS rejectedAt,
-      DATE_ADD(COALESCE(rejected_at, updated_at), INTERVAL ? MONTH) AS reapplyAfter,
+      ${tsExpr} AS rejectedAt,
+      DATE_ADD(${tsExpr}, INTERVAL ? MONTH) AS reapplyAfter,
       CASE
-        WHEN COALESCE(rejected_at, updated_at) >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH) THEN 1
+        WHEN ${tsExpr} >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? MONTH) THEN 1
         ELSE 0
       END AS withinCooldown
     FROM loan_applications
     WHERE source_system = ? AND source_lead_id = ?
     LIMIT 1
-  `, [cooldownMonths, cooldownMonths, sourceSystem, sourceLeadId]) : [];
+  `, [cooldownMonths, cooldownMonths, sourceSystem, sourceLeadId]);
+
+  const existingRows = (sourceSystem && sourceLeadId)
+    ? await runWithRejectedAtFallback(
+      () => fetchExistingBySource('COALESCE(rejected_at, updated_at)'),
+      () => fetchExistingBySource('updated_at'),
+    )
+    : [];
   if (existingRows.length) {
     const existing = existingRows[0];
     const existingStatus = String(existing.status || '').toLowerCase();
@@ -1418,18 +1474,28 @@ async function updateStatus(id, status) {
   const lead = await findById(id);
   if (!lead) return null;
 
-  await query(
-    `UPDATE loan_applications
-     SET status = ?,
-         is_active_application = ?,
-         rejected_at = CASE WHEN ? = 'rejected' THEN COALESCE(rejected_at, CURRENT_TIMESTAMP) ELSE NULL END
-     WHERE id = ?`,
-    [
-      dbStatus,
-      isActiveApplicationStatus(dbStatus) ? 1 : 0,
-      dbStatus,
-      lead.rawId,
-    ],
+  await runWithRejectedAtFallback(
+    () => query(
+      `UPDATE loan_applications
+       SET status = ?,
+           is_active_application = ?,
+           rejected_at = CASE WHEN ? = 'rejected' THEN COALESCE(rejected_at, CURRENT_TIMESTAMP) ELSE NULL END
+       WHERE id = ?`,
+      [
+        dbStatus,
+        isActiveApplicationStatus(dbStatus) ? 1 : 0,
+        dbStatus,
+        lead.rawId,
+      ],
+    ),
+    () => query(
+      'UPDATE loan_applications SET status = ?, is_active_application = ? WHERE id = ?',
+      [
+        dbStatus,
+        isActiveApplicationStatus(dbStatus) ? 1 : 0,
+        lead.rawId,
+      ],
+    ),
   );
   try {
     const telecallerModel = require('./telecallerModel');
@@ -1476,6 +1542,8 @@ async function updateOperations(id, payload = {}) {
   const dbStatus = validateStatus(payload.status);
   const priority = validatePriority(payload.priority);
 
+  const updatesWithoutRejectedAt = [];
+  const paramsWithoutRejectedAt = [];
   if (dbStatus !== undefined) {
     updates.push('status = ?');
     params.push(dbStatus);
@@ -1483,6 +1551,9 @@ async function updateOperations(id, payload = {}) {
     params.push(isActiveApplicationStatus(dbStatus) ? 1 : 0);
     updates.push("rejected_at = CASE WHEN ? = 'rejected' THEN COALESCE(rejected_at, CURRENT_TIMESTAMP) ELSE NULL END");
     params.push(dbStatus);
+
+    updatesWithoutRejectedAt.push('status = ?', 'is_active_application = ?');
+    paramsWithoutRejectedAt.push(dbStatus, isActiveApplicationStatus(dbStatus) ? 1 : 0);
   }
 
   if (priority !== undefined) {
@@ -1527,8 +1598,27 @@ async function updateOperations(id, payload = {}) {
 
   if (!updates.length) return lead;
 
-  params.push(lead.rawId);
-  await query(`UPDATE loan_applications SET ${updates.join(', ')} WHERE id = ?`, params);
+  const runOpsUpdate = (updateClauses, updateParams) => {
+    const finalParams = [...updateParams, lead.rawId];
+    return query(`UPDATE loan_applications SET ${updateClauses.join(', ')} WHERE id = ?`, finalParams);
+  };
+
+  if (dbStatus !== undefined) {
+    const fallbackUpdates = [
+      ...updatesWithoutRejectedAt,
+      ...updates.slice(3),
+    ];
+    const fallbackParams = [
+      ...paramsWithoutRejectedAt,
+      ...params.slice(3),
+    ];
+    await runWithRejectedAtFallback(
+      () => runOpsUpdate(updates, params),
+      () => runOpsUpdate(fallbackUpdates, fallbackParams),
+    );
+  } else {
+    await runOpsUpdate(updates, params);
+  }
   try {
     const telecallerModel = require('./telecallerModel');
     if (telecallerModel && typeof telecallerModel.invalidateWorkbenchCache === 'function') {
@@ -1567,8 +1657,27 @@ async function updateContactInfo(id, { email, phone }) {
 
   if (!updates.length) return lead;
 
-  params.push(lead.rawId);
-  await query(`UPDATE loan_applications SET ${updates.join(', ')} WHERE id = ?`, params);
+  const runOpsUpdate = (updateClauses, updateParams) => {
+    const finalParams = [...updateParams, lead.rawId];
+    return query(`UPDATE loan_applications SET ${updateClauses.join(', ')} WHERE id = ?`, finalParams);
+  };
+
+  if (dbStatus !== undefined) {
+    const fallbackUpdates = [
+      ...updatesWithoutRejectedAt,
+      ...updates.slice(3),
+    ];
+    const fallbackParams = [
+      ...paramsWithoutRejectedAt,
+      ...params.slice(3),
+    ];
+    await runWithRejectedAtFallback(
+      () => runOpsUpdate(updates, params),
+      () => runOpsUpdate(fallbackUpdates, fallbackParams),
+    );
+  } else {
+    await runOpsUpdate(updates, params);
+  }
   return findById(id);
 }
 

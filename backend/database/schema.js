@@ -1227,7 +1227,7 @@ async function migrate() {
   await ensureColumn('loan_applications', 'source_payload', 'source_payload LONGTEXT DEFAULT NULL');
   await ensureColumn('loan_applications', 'ingested_at', 'ingested_at DATETIME DEFAULT NULL');
   await ensureColumn('loan_applications', 'is_active_application', 'is_active_application TINYINT(1) NOT NULL DEFAULT 1');
-  await ensureColumn('loan_applications', 'rejected_at', 'rejected_at DATETIME DEFAULT NULL');
+  await ensureRejectionCooldownColumns();
   await ensureColumn('loan_applications', 'dob', 'dob DATE DEFAULT NULL');
   await ensureColumn('loan_applications', 'uan_number', 'uan_number VARCHAR(50) DEFAULT NULL');
   await ensureColumn('loan_applications', 'aadhaar_number', 'aadhaar_number VARCHAR(12) DEFAULT NULL');
@@ -1264,7 +1264,6 @@ async function migrate() {
   await ensureIndex('loan_applications', 'idx_loan_applications_source', 'INDEX idx_loan_applications_source (source_system, source_lead_id)');
   await ensureIndex('loan_applications', 'idx_loan_applications_source_status', 'INDEX idx_loan_applications_source_status (source_status)');
   await ensureIndex('loan_applications', 'idx_loan_applications_active_lookup', 'INDEX idx_loan_applications_active_lookup (is_active_application, mobile, email, pan_number, aadhaar_number)');
-  await ensureIndex('loan_applications', 'idx_loan_applications_status_rejected', 'INDEX idx_loan_applications_status_rejected (status, rejected_at)');
   await ensureIndex('loan_applications', 'uq_loan_applications_source_lead', 'UNIQUE KEY uq_loan_applications_source_lead (source_system, source_lead_id)');
   if (process.env.RUN_LEGACY_REPAIRS === 'true') {
     await repairUnworkedImportedLeadStatuses();
@@ -1477,6 +1476,11 @@ async function ensureSupportUsers() {
   // or reactivate disabled staff during an application restart/migration.
 }
 
+async function ensureRejectionCooldownColumns() {
+  await ensureColumn('loan_applications', 'rejected_at', 'rejected_at DATETIME DEFAULT NULL');
+  await ensureIndex('loan_applications', 'idx_loan_applications_status_rejected', 'INDEX idx_loan_applications_status_rejected (status, rejected_at)');
+}
+
 async function ensureOfficialEmailColumns() {
   await ensureColumn('loan_applications', 'office_email', 'office_email VARCHAR(255) DEFAULT NULL');
   await ensureColumn('loan_applications', 'official_email_verified', 'official_email_verified TINYINT(1) NOT NULL DEFAULT 0');
@@ -1618,6 +1622,7 @@ async function ensureAccountAggregatorTables() {
 
 module.exports = {
   migrate,
+  ensureRejectionCooldownColumns,
   ensureOfficialEmailColumns,
   ensureBilldeskEmandateColumns,
   ensureRazorpayEmandateColumns: ensureBilldeskEmandateColumns,

@@ -2126,7 +2126,7 @@ async function createCallLog(lead, payload = {}) {
   // Automatic Lead Status Transition on Call Log Disposition:
   const disp = String(payload.disposition || '').trim();
   if (['Not interested', 'Duplicate', 'Wrong number', 'Language issue'].includes(disp)) {
-    await query(`
+    const updateWithRejectedAt = () => query(`
       UPDATE loan_applications
       SET status = 'rejected',
           is_active_application = 0,
@@ -2134,6 +2134,33 @@ async function createCallLog(lead, payload = {}) {
           updated_at = CURRENT_TIMESTAMP
       WHERE (id = ? OR application_id = ?) AND status NOT IN ('disbursed', 'closed')
     `, [leadId, applicationId]);
+    const updateWithoutRejectedAt = () => query(`
+      UPDATE loan_applications
+      SET status = 'rejected',
+          is_active_application = 0,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE (id = ? OR application_id = ?) AND status NOT IN ('disbursed', 'closed')
+    `, [leadId, applicationId]);
+
+    try {
+      await updateWithRejectedAt();
+    } catch (err) {
+      const message = String(err?.message || '');
+      const isMissingRejectedAt = (err?.code === 'ER_BAD_FIELD_ERROR' || /Unknown column/i.test(message)) && /rejected_at/i.test(message);
+      if (!isMissingRejectedAt) throw err;
+      try {
+        const { ensureRejectionCooldownColumns } = require('../database/schema');
+        await ensureRejectionCooldownColumns();
+        await updateWithRejectedAt();
+      } catch (retryErr) {
+        const retryMsg = String(retryErr?.message || '');
+        if ((retryErr?.code === 'ER_BAD_FIELD_ERROR' || /Unknown column/i.test(retryMsg)) && /rejected_at/i.test(retryMsg)) {
+          await updateWithoutRejectedAt();
+        } else {
+          throw retryErr;
+        }
+      }
+    }
   } else if (['Connected', 'Callback requested', 'Interested'].includes(disp)) {
     await query(`
       UPDATE loan_applications
