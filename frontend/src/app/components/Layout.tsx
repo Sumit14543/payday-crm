@@ -172,6 +172,7 @@ export function Layout() {
   const isDhamaUser = user?.email?.toLowerCase() === "durgeshdhama@waqtfinance.com" || user?.email?.toLowerCase().includes("durgeshdhama") || user?.name?.toLowerCase().includes("dhama") || user?.name?.toLowerCase().includes("durgesh");
   const isBhartiUser = user?.email?.toLowerCase() === "bhartigautam@waqtfinance.com" || user?.email?.toLowerCase().includes("bhartigautam") || user?.name?.toLowerCase().includes("bharti") || user?.name?.toLowerCase().includes("gautam");
   const isKajalUser = user?.name === "Kajal" || user?.email?.toLowerCase().includes("kajal");
+  const isAbhijeetUser = user?.email?.toLowerCase() === "abhijeet@waqtfinance.com" || user?.email?.toLowerCase().includes("abhijeet") || user?.name?.toLowerCase().includes("abhijeet");
 
   if (role === "product-admin") {
     return <Suspense fallback={<PageLoading />}><ProductAdminLayout /></Suspense>;
@@ -682,7 +683,9 @@ export function Layout() {
             >
               <div className="relative shrink-0">
                 <div className="h-11 w-11 rounded-full overflow-hidden ring-2 ring-emerald-500/50 bg-emerald-500/10 flex items-center justify-center shadow-md group-hover:scale-105 transition duration-200">
-                  {isDhamaUser ? (
+                  {isAbhijeetUser ? (
+                    <img src="/abhijeet.jpg" alt="Abhijeet Profile" className="h-full w-full object-cover scale-105" />
+                  ) : isDhamaUser ? (
                     <img src="/dhama.jpg" alt="Durgesh Dhama Profile" className="h-full w-full object-cover scale-105" />
                   ) : isKanhaiyaUser ? (
                     <img src="/kanhaiya.jpg" alt="Kanhiya Profile" className="h-full w-full object-cover scale-105" />
@@ -708,7 +711,9 @@ export function Layout() {
               </div>
               <div className="min-w-0">
                 <h4 className="text-xs font-extrabold text-sidebar-foreground truncate leading-tight group-hover:text-emerald-400 transition">
-                  {isDhamaUser
+                  {isAbhijeetUser
+                    ? "Abhijeet"
+                    : isDhamaUser
                     ? "Durgesh Dhama"
                     : isKanhaiyaUser
                     ? "Kanhiya Kumar"
@@ -723,7 +728,7 @@ export function Layout() {
                     : user?.name || "User"}
                 </h4>
                 <p className="text-[10px] font-bold text-emerald-400 truncate mt-0.5">
-                  {isDhamaUser || isKanhaiyaUser || isHimanshuUser
+                  {isAbhijeetUser || isDhamaUser || isKanhaiyaUser || isHimanshuUser
                     ? "Collection Executive"
                     : isTestCreditUser
                     ? "Credit Manager (Testing)"
@@ -754,13 +759,15 @@ export function Layout() {
           </div>
         ) : (
           <div className="flex flex-col items-center gap-2">
-            <AppTooltip label={isDhamaUser ? "Durgesh Dhama Profile" : isKanhaiyaUser ? "Kanhiya Kumar Profile" : isHimanshuUser ? "Himanshu Profile" : isBhartiUser ? "Bharti Gautam Profile" : isNandiniUser ? "Nandini Profile" : isTestCreditUser ? "Test Credit Manager Profile" : isShrutiUser ? "Shruti Singh Profile" : "View Profile"} side="right">
+            <AppTooltip label={isAbhijeetUser ? "Abhijeet Profile" : isDhamaUser ? "Durgesh Dhama Profile" : isKanhaiyaUser ? "Kanhiya Kumar Profile" : isHimanshuUser ? "Himanshu Profile" : isBhartiUser ? "Bharti Gautam Profile" : isNandiniUser ? "Nandini Profile" : isTestCreditUser ? "Test Credit Manager Profile" : isShrutiUser ? "Shruti Singh Profile" : "View Profile"} side="right">
               <button
                 type="button"
                 onClick={() => setShowProfileModal(true)}
                 className="relative h-10 w-10 shrink-0 rounded-full overflow-hidden ring-2 ring-emerald-500/50 bg-emerald-500/10 flex items-center justify-center shadow-md hover:scale-105 transition"
               >
-                {isDhamaUser ? (
+                {isAbhijeetUser ? (
+                  <img src="/abhijeet.jpg" alt="Abhijeet Profile" className="h-full w-full object-cover scale-105" />
+                ) : isDhamaUser ? (
                   <img src="/dhama.jpg" alt="Durgesh Dhama Profile" className="h-full w-full object-cover scale-105" />
                 ) : isKanhaiyaUser ? (
                   <img src="/kanhaiya.jpg" alt="Kanhiya Profile" className="h-full w-full object-cover scale-105" />
@@ -982,7 +989,9 @@ export function Layout() {
                     aria-label="Open user account menu"
                     aria-expanded={userMenuOpen}
                   >
-                    {isDhamaUser ? (
+                    {isAbhijeetUser ? (
+                      <img src="/abhijeet.jpg" alt="Abhijeet Profile" className="h-full w-full object-cover scale-105" />
+                    ) : isDhamaUser ? (
                       <img src="/dhama.jpg" alt="Durgesh Dhama Profile" className="h-full w-full object-cover scale-105" />
                     ) : isKanhaiyaUser ? (
                       <img src="/kanhaiya.jpg" alt="Kanhiya Profile" className="h-full w-full object-cover scale-105" />
@@ -1010,7 +1019,9 @@ export function Layout() {
                     <div className="p-4">
                       <div className="flex items-start gap-3">
                         <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full overflow-hidden bg-emerald-500/12 text-emerald-500 ring-2 ring-emerald-500/15">
-                          {isDhamaUser ? (
+                          {isAbhijeetUser ? (
+                            <img src="/abhijeet.jpg" alt="Abhijeet Profile" className="h-full w-full object-cover scale-105" />
+                          ) : isDhamaUser ? (
                             <img src="/dhama.jpg" alt="Durgesh Dhama Profile" className="h-full w-full object-cover scale-105" />
                           ) : isKanhaiyaUser ? (
                             <img src="/kanhaiya.jpg" alt="Kanhiya Profile" className="h-full w-full object-cover scale-105" />
@@ -1034,7 +1045,9 @@ export function Layout() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-foreground">
-                            {isDhamaUser
+                            {isAbhijeetUser
+                              ? "Abhijeet"
+                              : isDhamaUser
                               ? "Durgesh Dhama"
                               : isKanhaiyaUser
                               ? "Kanhiya Kumar"
@@ -1150,7 +1163,9 @@ export function Layout() {
                 <button
                   type="button"
                   onClick={() => {
-                    const avatarSrc = isDhamaUser
+                    const avatarSrc = isAbhijeetUser
+                      ? "/abhijeet.jpg"
+                      : isDhamaUser
                       ? "/dhama.jpg"
                       : isKanhaiyaUser
                       ? "/kanhaiya.jpg"
@@ -1174,7 +1189,9 @@ export function Layout() {
                   className="group relative h-24 w-24 rounded-2xl overflow-hidden ring-4 ring-white dark:ring-slate-900 bg-slate-800 shadow-xl flex items-center justify-center cursor-pointer transition transform hover:scale-105"
                   title="Click to view full portrait"
                 >
-                  {isDhamaUser ? (
+                  {isAbhijeetUser ? (
+                    <img src="/abhijeet.jpg" alt="Abhijeet Profile" className="h-full w-full object-cover scale-105" />
+                  ) : isDhamaUser ? (
                     <img src="/dhama.jpg" alt="Durgesh Dhama Profile" className="h-full w-full object-cover scale-105" />
                   ) : isKanhaiyaUser ? (
                     <img src="/kanhaiya.jpg" alt="Kanhiya Profile" className="h-full w-full object-cover scale-105" />
@@ -1214,7 +1231,9 @@ export function Layout() {
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-xl font-black text-slate-950 dark:text-white tracking-tight">
-                    {isDhamaUser
+                    {isAbhijeetUser
+                      ? "Abhijeet"
+                      : isDhamaUser
                       ? "Durgesh Dhama"
                       : isKanhaiyaUser
                       ? "Kanhiya Kumar"
@@ -1235,7 +1254,9 @@ export function Layout() {
                   <CheckCircle2 className="h-4.5 w-4.5 text-indigo-500 shrink-0" />
                 </div>
                 <p className="text-xs font-black text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mt-0.5">
-                  {isDhamaUser
+                  {isAbhijeetUser
+                    ? "Collection Executive • Debt Recovery"
+                    : isDhamaUser
                     ? "Collection Executive • Debt Recovery"
                     : isKanhaiyaUser
                     ? "Collection Executive • Debt Recovery"
@@ -1254,7 +1275,7 @@ export function Layout() {
                     : role ? roleLabels[role] : "CRM User"}
                 </p>
                 <p className="mt-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed font-medium">
-                  {isDhamaUser || isKanhaiyaUser
+                  {isAbhijeetUser || isDhamaUser || isKanhaiyaUser
                     ? `Collection Executive managing customer loan recovery, field collection followups, PTP tracking, and CRM collection workflows at ${branding.name}.`
                     : isBhartiUser
                     ? `Sales & Support professional managing loan applications, borrower qualification, documentation, and CRM workflows at ${branding.name}.`
@@ -1286,7 +1307,9 @@ export function Layout() {
                     <div className="min-w-0">
                       <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">Employee ID</p>
                       <p className="text-xs font-black text-slate-900 dark:text-slate-100">
-                        {isDhamaUser
+                        {isAbhijeetUser
+                          ? "WQTM-COL-111"
+                          : isDhamaUser
                           ? "WQTM-COL-110"
                           : isKanhaiyaUser
                           ? "WQTM-COL-109"
@@ -1371,11 +1394,13 @@ export function Layout() {
 
               {/* Action Buttons */}
               <div className="mt-5 flex gap-2.5">
-                {isDhamaUser || isKanhaiyaUser || isHimanshuUser || isBhartiUser || isNandiniUser || (isShrutiUser && !isTestCreditUser) || user?.name === "Kajal" || user?.email?.toLowerCase() === "prakash@waqtfinance.com" ? (
+                {isAbhijeetUser || isDhamaUser || isKanhaiyaUser || isHimanshuUser || isBhartiUser || isNandiniUser || (isShrutiUser && !isTestCreditUser) || user?.name === "Kajal" || user?.email?.toLowerCase() === "prakash@waqtfinance.com" ? (
                   <button
                     type="button"
                     onClick={() => {
-                      const avatarSrc = isDhamaUser
+                      const avatarSrc = isAbhijeetUser
+                        ? "/abhijeet.jpg"
+                        : isDhamaUser
                         ? "/dhama.jpg"
                         : isKanhaiyaUser
                         ? "/kanhaiya.jpg"
