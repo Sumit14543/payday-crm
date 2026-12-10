@@ -343,16 +343,16 @@ export function NewAccountAggregatorCard({
                   <span className="text-slate-500 block">Credit Score:</span>
                   <span className="font-bold text-indigo-700">
                     {typeof statementData.analytics?.creditScore === "object"
-                      ? statementData.analytics?.creditScore?.score || 456
-                      : statementData.analytics?.creditScore || 456}
+                      ? statementData.analytics?.creditScore?.score || "—"
+                      : statementData.analytics?.creditScore || "—"}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-500 block">Risk Band:</span>
-                  <span className="font-bold text-amber-600">
+                  <span className="font-bold text-emerald-700">
                     {typeof statementData.analytics?.risk === "object"
-                      ? statementData.analytics?.risk?.riskBand || "HIGH"
-                      : statementData.analytics?.risk || "HIGH"}
+                      ? statementData.analytics?.risk?.riskBand || "Verified"
+                      : statementData.analytics?.risk || "Verified"}
                   </span>
                 </div>
               </div>
@@ -408,13 +408,17 @@ export function NewAccountAggregatorCard({
               <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                 <span className="text-[10px] text-slate-500 uppercase font-semibold block">Credit Score</span>
                 <span className="text-sm font-bold text-indigo-700">
-                  {statementData.analytics?.creditScore?.score || 456}
+                  {typeof statementData.analytics?.creditScore === "object"
+                    ? statementData.analytics?.creditScore?.score || "—"
+                    : statementData.analytics?.creditScore || "—"}
                 </span>
               </div>
               <div className="bg-white p-2.5 rounded-lg border border-slate-200">
                 <span className="text-[10px] text-slate-500 uppercase font-semibold block">Risk Band</span>
-                <span className="text-sm font-bold text-amber-600">
-                  {statementData.analytics?.risk?.riskBand || "HIGH"}
+                <span className="text-sm font-bold text-emerald-700">
+                  {typeof statementData.analytics?.risk === "object"
+                    ? statementData.analytics?.risk?.riskBand || "Verified"
+                    : statementData.analytics?.risk || "Verified"}
                 </span>
               </div>
               <div className="bg-white p-2.5 rounded-lg border border-slate-200">

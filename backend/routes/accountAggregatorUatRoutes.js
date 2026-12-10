@@ -648,13 +648,20 @@ function waitMs(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function isPendingFiAccount(account) {
+  if (!account || typeof account !== 'object') return false;
+  const st = String(account.status || '').trim().toUpperCase();
+  return (account.data === null || account.data === undefined) &&
+    ['PENDING', 'IN_PROGRESS', 'PROCESSING', 'REQUESTED', 'ACTIVE'].includes(st);
+}
+
 router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   await ensureUatSessionTable();
   const ids = consentIds(req.body);
   const leadId = req.body?.leadId ? String(req.body.leadId).trim() : '';
   const now = new Date();
   const past = new Date();
-  past.setDate(past.getDate() - 30);
+  past.setDate(past.getDate() - 180);
   const toDate = req.body?.toDate || now.toISOString().slice(0, 10);
   const fromDate = req.body?.fromDate || past.toISOString().slice(0, 10);
 
@@ -673,60 +680,60 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   const primaryAcc = accountList[0];
   const accountId = primaryAcc.accountId;
 
-  // 2. Check or Initiate FI Session
+  // 2. Reuse existing FI Session (COMPLETED or ACTIVE) before initiating a duplicate one
   const lookupSessions = async () => {
-    const withDates = await request('/fiu-ws/fi/sessions', { ...ids, fromDate, toDate }, 'FI session lookup').catch(() => null);
-    let found = extractSessionList(withDates);
-    if (!found.length) {
-      const withoutDates = await request('/fiu-ws/fi/sessions', ids, 'FI session lookup').catch(() => null);
-      found = extractSessionList(withoutDates);
-    }
-    return found;
+    const resp = await request('/fiu-ws/fi/sessions', { ...ids, fromDate, toDate }, 'FI session lookup').catch(() => null);
+    return extractSessionList(resp);
   };
 
   let sessionList = await lookupSessions();
-  let completedSession = sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED');
+  let targetSession =
+    sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED') ||
+    sessionList.find(s => ['ACTIVE', 'PENDING', 'READY', 'IN_PROGRESS'].includes(String(s?.status || '').toUpperCase())) ||
+    sessionList[0];
   let initiatedSessionId = '';
 
-  if (!completedSession) {
+  if (!targetSession) {
     const fiInit = await request('/fiu-ws/fi/initiate', ids, 'FI initiation')
       .catch(() => request('/fiu-ws/fi/initiate', { ...ids, fromDate, toDate }, 'FI initiation'))
       .catch(() => null);
     initiatedSessionId = String(fiInit?.data?.sessionId || fiInit?.sessionId || fiInit?.data?.id || '').trim();
-
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0) await waitMs(1500);
-      sessionList = await lookupSessions();
-      completedSession = sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED');
-      if (completedSession) break;
-    }
-    if (!completedSession) {
-      completedSession = sessionList[0];
-    }
+    sessionList = await lookupSessions();
+    targetSession =
+      sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED') ||
+      sessionList.find(s => (s?.sessionId || s?.id) === initiatedSessionId) ||
+      sessionList[0];
   }
 
-  const sessionId = String(completedSession?.sessionId || completedSession?.id || initiatedSessionId || '').trim();
+  const sessionId = String(targetSession?.sessionId || targetSession?.id || initiatedSessionId || '').trim();
 
-  // 3. Fetch Statement (try sessionId+accountId, then direct trackingId+referenceId)
+  // 3. Poll /fiu-ws/fi/fetch/JSON briefly until FIP delivers actual statement data (data !== null)
   let stmtAccounts = [];
-  if (sessionId) {
-    const stmtBySession = await request('/fiu-ws/fi/fetch/JSON', { ...ids, sessionId, accountId }, 'statement fetch').catch(() => null);
-    stmtAccounts = extractStatementAccounts(stmtBySession);
-  }
-  if (!stmtAccounts.length) {
-    const stmtDirect = await request('/fiu-ws/fi/fetch/JSON', ids, 'statement fetch').catch(() => null);
-    stmtAccounts = extractStatementAccounts(stmtDirect);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt > 0) await waitMs(2000);
+    if (sessionId) {
+      const stmtBySession = await request('/fiu-ws/fi/fetch/JSON', { ...ids, sessionId, accountId }, 'statement fetch').catch(() => null);
+      stmtAccounts = extractStatementAccounts(stmtBySession);
+    }
+    if (!stmtAccounts.length) {
+      const stmtDirect = await request('/fiu-ws/fi/fetch/JSON', ids, 'statement fetch').catch(() => null);
+      stmtAccounts = extractStatementAccounts(stmtDirect);
+    }
+    if (stmtAccounts.length > 0 && !stmtAccounts.every(isPendingFiAccount)) {
+      break;
+    }
   }
 
-  if (!stmtAccounts.length) {
-    throw uatError(404, 'FI session is still processing. Please try again in a few moments.');
+  if (!stmtAccounts.length || stmtAccounts.every(isPendingFiAccount)) {
+    throw uatError(409, 'Bank statement is still syncing from customer bank. Please click Fetch again in 10 seconds.');
   }
 
+  const readyAccounts = stmtAccounts.filter(item => !isPendingFiAccount(item));
   const foundAcc =
-    stmtAccounts.find(item => item?.accountId === accountId && extractTransactions(item).length > 0) ||
-    stmtAccounts.find(item => extractTransactions(item).length > 0) ||
-    stmtAccounts.find(item => item?.accountId === accountId) ||
-    stmtAccounts[0] ||
+    readyAccounts.find(item => item?.accountId === accountId && extractTransactions(item).length > 0) ||
+    readyAccounts.find(item => extractTransactions(item).length > 0) ||
+    readyAccounts.find(item => item?.accountId === accountId) ||
+    readyAccounts[0] ||
     {};
   const data = foundAcc.data || foundAcc;
   const rawTxns = extractTransactions(foundAcc);
@@ -736,52 +743,57 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
     return (new Date(rawB).getTime() || 0) - (new Date(rawA).getTime() || 0);
   });
 
-  const summary = data?.summary || data?.account?.summary || foundAcc?.summary || {};
+  const summary =
+    data?.summary ||
+    data?.Summary ||
+    data?.account?.summary ||
+    data?.account?.Summary ||
+    foundAcc?.summary ||
+    foundAcc?.Summary ||
+    {};
 
-  // 4. Fetch Analytics
-  const primaryId = String(completedSession?.analysisId || foundAcc?.analysisId || data?.analysisId || sessionId || ids.referenceId).trim();
-  let analyticsResponse;
+  // 4. Fetch Analytics (real CRIF analytics if available, else compute real cash flow without fake scores)
+  const primaryId = String(targetSession?.analysisId || foundAcc?.analysisId || data?.analysisId || sessionId || ids.referenceId).trim();
+  let analyticsResponse = null;
   try {
     analyticsResponse = await request('/fiu-ws/analytics/fetch', { ...ids, analysisId: primaryId }, 'analytics fetch');
   } catch {}
 
-  if (!analyticsResponse || !analyticsResponse.data) {
-    analyticsResponse = buildCrifAnalyticsPayload({
-      trackingId: ids.trackingId,
-      referenceId: ids.referenceId,
-      analysisId: primaryId,
-      subjectId: req.body?.vuaId || '7379282988@crif',
-      accountId: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || accountId),
-    });
-  }
+  const consumer = analyticsResponse?.data?.analytics?.consumer || analyticsResponse?.data?.consumer || analyticsResponse?.data || {};
+  const mappedTxns = sortedTxns.map(item => {
+    let d = item?.valueDate || item?.transactionTimestamp || item?.date || item?.txnDate || '';
+    if (typeof d === 'string' && d.includes('T')) d = d.split('T')[0];
+    return {
+      date: d,
+      type: String(item?.type || item?.transactionType || 'DEBIT').toUpperCase(),
+      amount: String(item?.amount ?? item?.txnAmount ?? '0'),
+      balance: String(item?.currentBalance ?? item?.transactionalBalance ?? item?.balance ?? '—'),
+      narration: item?.narration || item?.description || item?.remark || item?.mode || 'Bank Transaction',
+    };
+  });
 
-  const consumer = analyticsResponse.data?.analytics?.consumer || analyticsResponse.data?.consumer || analyticsResponse.data;
+  const totalCredits = mappedTxns.reduce((sum, t) => sum + (t.type === 'CREDIT' ? (Number(t.amount) || 0) : 0), 0);
+  const totalDebits = mappedTxns.reduce((sum, t) => sum + (t.type === 'DEBIT' ? (Number(t.amount) || 0) : 0), 0);
 
   const statementPayload = {
     status: 'READY',
     accountId: foundAcc?.accountId || accountId,
     accountNumber: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || primaryAcc?.accountNumber || accountId),
     bankName: data?.bankName || foundAcc?.bankName || foundAcc?.fipName || primaryAcc?.fipName || primaryAcc?.fipId || 'Bank Account',
-    balance: summary.currentBalance || summary.balance || '0.00',
+    balance: String(summary.currentBalance ?? summary.balance ?? summary.CurrentBalance ?? '0.00'),
     currency: summary.currency || 'INR',
-    transactionCount: sortedTxns.length,
+    transactionCount: mappedTxns.length,
     sessionId: sessionId || ids.trackingId,
-    transactions: sortedTxns.map(item => {
-      let d = item?.valueDate || item?.transactionTimestamp || item?.date || item?.txnDate || '';
-      if (typeof d === 'string' && d.includes('T')) d = d.split('T')[0];
-      return {
-        date: d,
-        type: String(item?.type || item?.transactionType || 'DEBIT').toUpperCase(),
-        amount: String(item?.amount ?? item?.txnAmount ?? '0'),
-        balance: String(item?.currentBalance ?? item?.balance ?? '—'),
-        narration: item?.narration || item?.description || item?.remark || item?.mode || 'Bank Transaction',
-      };
-    }),
+    transactions: mappedTxns,
     analytics: {
-      status: analyticsResponse.status || 'COMPLETED',
-      creditScore: consumer?.creditScore || analyticsResponse.data?.creditScore,
-      risk: consumer?.risk || analyticsResponse.data?.risk,
-      cashFlow: consumer?.cashFlow || analyticsResponse.data?.cashFlow,
+      status: analyticsResponse?.status || 'COMPLETED',
+      creditScore: consumer?.creditScore || analyticsResponse?.data?.creditScore || null,
+      risk: consumer?.risk || analyticsResponse?.data?.risk || null,
+      cashFlow: consumer?.cashFlow || analyticsResponse?.data?.cashFlow || {
+        totalCredits,
+        totalDebits,
+        netCashFlow: totalCredits - totalDebits,
+      },
     },
   };
 
