@@ -1337,6 +1337,8 @@ async function migrate() {
 
   // Performance Indexes for high-speed dashboard and lead filtering
   await ensureIndex('loan_applications', 'idx_loan_applications_created_at', 'INDEX idx_loan_applications_created_at (created_at DESC)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_created_id', 'INDEX idx_loan_applications_created_id (created_at DESC, id DESC)');
+  await ensureIndex('loan_applications', 'idx_loan_applications_full_name', 'INDEX idx_loan_applications_full_name (full_name(100))');
   await ensureIndex('loan_applications', 'idx_loan_applications_status_created', 'INDEX idx_loan_applications_status_created (status, created_at DESC)');
   await ensureIndex('loan_applications', 'idx_loan_applications_assigned_created', 'INDEX idx_loan_applications_assigned_created (assigned_to, created_at DESC)');
   await ensureIndex('loan_applications', 'idx_loan_applications_mobile', 'INDEX idx_loan_applications_mobile (mobile)');

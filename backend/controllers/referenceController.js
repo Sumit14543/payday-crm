@@ -229,9 +229,9 @@ async function loadCollectionRows() {
     paymentsRows,
     repaymentsRows,
   ] = await Promise.all([
-    referenceModel.all(`SELECT * FROM loans ORDER BY id DESC LIMIT 10000`).catch(() => []),
-    referenceModel.all(`SELECT * FROM loan_repayment_schedule ORDER BY id DESC LIMIT 10000`).catch(() => []),
-    referenceModel.all(`SELECT * FROM lead_accounting_payments ORDER BY id DESC LIMIT 10000`).catch(() => []),
+    referenceModel.all(`SELECT id, principal, total_amount, amount_paid, balance, start_date, due_date, next_payment_date, status, payment_status FROM loans ORDER BY id DESC LIMIT 10000`).catch(() => []),
+    referenceModel.all(`SELECT id, loan_id, application_id, lead_id, due_date FROM loan_repayment_schedule ORDER BY id DESC LIMIT 10000`).catch(() => []),
+    referenceModel.all(`SELECT id, loan_id, application_id, lead_id, amount, disbursed_at FROM lead_accounting_payments ORDER BY id DESC LIMIT 10000`).catch(() => []),
     referenceModel.all(`
       SELECT 
         loan_id, 
@@ -258,27 +258,40 @@ async function loadCollectionRows() {
     aadhaarsRows,
     cibilsRows,
   ] = await Promise.all([
-    referenceModel.all(`SELECT * FROM customers ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`SELECT id, phone, email, address, pan, pan_number, gender, monthly_income, last_login_at FROM customers ORDER BY id DESC LIMIT 10000`).catch((err) => {
       console.error('[referenceController] customers query error:', err.message);
       return [];
     }),
 
-    referenceModel.all(`SELECT * FROM loan_applications ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`
+      SELECT id, application_id, source_lead_id, full_name, mobile, email, office_email, dob, gender,
+        pan_number, aadhaar_masked, aadhaar_number, office_address, city, pincode,
+        reference1_name, reference1_mobile, reference1_relation,
+        reference2_name, reference2_mobile, reference2_relation,
+        company_name, designation, experience_years, employment_status, monthly_income,
+        loan_purpose, loan_type, bank_name, account_number, ifsc_code, last_login_at, source_payload
+      FROM loan_applications ORDER BY id DESC LIMIT 10000
+    `).catch((err) => {
       console.error('[referenceController] loan_applications query error:', err.message);
       return [];
     }),
 
-    referenceModel.all(`SELECT * FROM lead_sanctions ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`SELECT id, agreement_number, application_id, lead_id, principal_amount, disbursed_amount, repayment_amount, disbursement_date FROM lead_sanctions ORDER BY id DESC LIMIT 10000`).catch((err) => {
       console.error('[referenceController] lead_sanctions query error:', err.message);
       return [];
     }),
 
-    referenceModel.all(`SELECT * FROM aadhaar_reports ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`SELECT id, application_id, lead_id, mobile, full_name, dob, gender, address, aadhaar_masked, raw_response FROM aadhaar_reports ORDER BY id DESC LIMIT 10000`).catch((err) => {
       console.error('[referenceController] aadhaar_reports query error:', err.message);
       return [];
     }),
 
-    referenceModel.all(`SELECT * FROM cibil_reports ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`
+      SELECT id, application_id, lead_id, mobile, full_name, pan, gender, email, score,
+        CASE WHEN COALESCE(pan, '') = '' THEN raw_response ELSE NULL END AS raw_response,
+        CASE WHEN COALESCE(pan, '') = '' THEN analysis_json ELSE NULL END AS analysis_json
+      FROM cibil_reports ORDER BY id DESC LIMIT 10000
+    `).catch((err) => {
       console.error('[referenceController] cibil_reports query error:', err.message);
       return [];
     }),

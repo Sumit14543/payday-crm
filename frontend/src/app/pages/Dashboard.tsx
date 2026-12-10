@@ -756,7 +756,7 @@ export function Dashboard() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadDashboard, {
     enabled: true,
-    intervalMs: currentRole === "telecaller" ? 60_000 : 90_000,
+    autoRefresh: false,
   });
 
 
@@ -4257,7 +4257,7 @@ export function Dashboard() {
             {roleLabels[currentRole]}
           </span>
           <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span>Auto-refresh: {currentRole === "telecaller" ? "60s" : "90s"} · Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
+            <span>Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
             <AppTooltip label="Refresh dashboard now">
               <button
                 type="button"

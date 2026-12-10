@@ -247,7 +247,7 @@ export function Layout() {
 
   useSmartPolling(loadLeadDispositionCounts, {
     enabled: role === "telecaller",
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
 
 

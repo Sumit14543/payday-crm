@@ -919,7 +919,7 @@ export function LoanManagement() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadLoans, {
     enabled: true,
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
 
   const isInitialMount = useRef(true);

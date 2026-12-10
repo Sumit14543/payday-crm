@@ -419,7 +419,7 @@ export function AccountantPanel() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadAccountantWorkspace, {
     enabled: true,
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
 
   useEffect(() => {
@@ -625,7 +625,7 @@ export function AccountantPanel() {
           <p className="mt-1 text-sm text-slate-500">Signed agreements ready for fund transfer, UTR capture, and loan activation.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-xs text-slate-500">Auto-refresh: 60s | Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
+          <span className="text-xs text-slate-500">Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
           <AppTooltip label="Refresh payment queue now">
             <button
               type="button"

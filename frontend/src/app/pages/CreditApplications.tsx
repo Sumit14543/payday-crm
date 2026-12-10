@@ -316,7 +316,7 @@ export function CreditApplications() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadApplications, {
     enabled: true,
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
   const isLoading = isRefreshing && !lastUpdatedAt;
 
@@ -400,7 +400,7 @@ export function CreditApplications() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-slate-500">
-            Auto-refresh: 60s | Last updated {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "Not yet"}
+            Last updated {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "Not yet"}
           </span>
           <AppTooltip label="Refresh application ledger now">
             <button

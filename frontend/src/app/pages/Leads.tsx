@@ -465,7 +465,7 @@ export function Leads() {
     refresh,
   } = useSmartPolling(loadLeads, {
     enabled: true,
-    intervalMs: isTelecaller ? 60_000 : 90_000,
+    autoRefresh: false,
   });
 
   useEffect(() => {
@@ -905,7 +905,7 @@ export function Leads() {
             <h1 className="text-base font-medium text-gray-900">Lead Management</h1>
           </div>
           <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span>Auto-refresh: {isTelecaller ? "60s" : "90s"} · Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
+            <span>Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
             <AppTooltip label="Refresh leads now">
               <button
                 type="button"

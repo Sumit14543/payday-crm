@@ -879,7 +879,7 @@ export function LoanCollection() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadCollections, {
     enabled: true,
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
 
   // Filter ONLY borrowers with pending balance (> 0) and NOT paid / closed

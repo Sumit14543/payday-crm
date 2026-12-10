@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 type PollingOptions = {
   enabled?: boolean;
   intervalMs?: number;
+  autoRefresh?: boolean;
 };
 
 export function useSmartPolling(load: (signal: AbortSignal) => Promise<void>, options: PollingOptions = {}) {
-  const { enabled = true, intervalMs = 60_000 } = options;
+  const { enabled = true, intervalMs = 60_000, autoRefresh = true } = options;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
   const loadRef = useRef(load);
@@ -66,6 +67,14 @@ export function useSmartPolling(load: (signal: AbortSignal) => Promise<void>, op
     };
 
     run();
+    if (!autoRefresh || intervalMs <= 0) {
+      return () => {
+        pendingRef.current?.controller.abort();
+        pendingRef.current = null;
+        if (mountedRef.current) setIsRefreshing(false);
+      };
+    }
+
     const timer = window.setInterval(run, intervalMs);
     document.addEventListener("visibilitychange", run);
 
@@ -76,7 +85,7 @@ export function useSmartPolling(load: (signal: AbortSignal) => Promise<void>, op
       pendingRef.current = null;
       if (mountedRef.current) setIsRefreshing(false);
     };
-  }, [enabled, intervalMs, runRefresh]);
+  }, [autoRefresh, enabled, intervalMs, runRefresh]);
 
   return {
     isRefreshing,

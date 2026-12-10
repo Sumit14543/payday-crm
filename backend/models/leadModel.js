@@ -503,10 +503,13 @@ async function enrichDuplicates(leads) {
     const placeholders = names.map(() => '?').join(',');
     queryPromises.push(
       query(
-        `SELECT TRIM(LOWER(full_name)) AS name_lower, COUNT(*) AS cnt FROM loan_applications WHERE TRIM(LOWER(full_name)) IN (${placeholders}) GROUP BY TRIM(LOWER(full_name))`,
+        `SELECT TRIM(LOWER(full_name)) AS name_lower, COUNT(*) AS cnt FROM loan_applications WHERE full_name IN (${placeholders}) GROUP BY full_name`,
         names
       ).then((nRows) => {
-        (nRows || []).forEach((r) => { nameCountsMap[r.name_lower] = Number(r.cnt || 0); });
+        (nRows || []).forEach((r) => {
+          const key = String(r.name_lower || '').trim().toLowerCase();
+          if (key) nameCountsMap[key] = (nameCountsMap[key] || 0) + Number(r.cnt || 0);
+        });
       }).catch(() => {})
     );
   }

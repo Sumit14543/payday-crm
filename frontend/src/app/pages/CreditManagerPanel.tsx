@@ -203,7 +203,7 @@ export function CreditManagerPanel() {
 
   const { isRefreshing, lastUpdatedAt, refresh } = useSmartPolling(loadCreditQueue, {
     enabled: true,
-    intervalMs: 60_000,
+    autoRefresh: false,
   });
 
   useEffect(() => {
@@ -288,7 +288,7 @@ export function CreditManagerPanel() {
             <FileSearch className="h-4 w-4" />
             View All Applications
           </Link>
-          <span className="text-xs text-slate-500">Auto-refresh: 60s - Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
+          <span className="text-xs text-slate-500">Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
           <AppTooltip label="Refresh credit queue now">
             <button
               type="button"
