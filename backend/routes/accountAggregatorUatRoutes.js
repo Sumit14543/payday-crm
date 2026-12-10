@@ -628,6 +628,26 @@ router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
   }, emailSent ? `Consent link created and sent to ${targetEmail} successfully.` : 'Consent link created successfully.');
 }));
 
+function extractSessionList(resp) {
+  const raw = resp?.data?.sessionDetails || resp?.data?.sessions || resp?.sessionDetails || resp?.sessions || resp?.data;
+  return Array.isArray(raw) ? raw : [];
+}
+
+function extractStatementAccounts(stmtResponse) {
+  if (Array.isArray(stmtResponse)) return stmtResponse;
+  if (Array.isArray(stmtResponse?.data)) return stmtResponse.data;
+  if (Array.isArray(stmtResponse?.accounts)) return stmtResponse.accounts;
+  if (Array.isArray(stmtResponse?.data?.accounts)) return stmtResponse.data.accounts;
+  if (stmtResponse && typeof stmtResponse === 'object' && (stmtResponse.accountId || stmtResponse.data || stmtResponse.accountDetails || stmtResponse.transactions)) {
+    return [stmtResponse];
+  }
+  return [];
+}
+
+function waitMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   await ensureUatSessionTable();
   const ids = consentIds(req.body);
@@ -646,7 +666,7 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
     throw uatError(400, 'Consent has not been approved yet. Please click "Open WebView" to approve first.');
   }
 
-  const accountList = list(accResponse.data?.accounts, 'account lookup');
+  const accountList = list(accResponse.data?.accounts || accResponse.accounts, 'account lookup');
   if (!accountList.length) {
     throw uatError(404, 'No bank accounts linked to this consent yet.');
   }
@@ -654,26 +674,60 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   const accountId = primaryAcc.accountId;
 
   // 2. Check or Initiate FI Session
-  let sessionsResponse = await request('/fiu-ws/fi/sessions', { ...ids, fromDate, toDate }, 'FI session lookup').catch(() => null);
-  let sessionList = Array.isArray(sessionsResponse?.data?.sessionDetails) ? sessionsResponse.data.sessionDetails : [];
-  let completedSession = sessionList.find(s => s?.status?.toUpperCase() === 'COMPLETED');
+  const lookupSessions = async () => {
+    const withDates = await request('/fiu-ws/fi/sessions', { ...ids, fromDate, toDate }, 'FI session lookup').catch(() => null);
+    let found = extractSessionList(withDates);
+    if (!found.length) {
+      const withoutDates = await request('/fiu-ws/fi/sessions', ids, 'FI session lookup').catch(() => null);
+      found = extractSessionList(withoutDates);
+    }
+    return found;
+  };
+
+  let sessionList = await lookupSessions();
+  let completedSession = sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED');
+  let initiatedSessionId = '';
 
   if (!completedSession) {
-    await request('/fiu-ws/fi/initiate', { ...ids, fromDate, toDate }, 'FI initiation').catch(() => null);
-    sessionsResponse = await request('/fiu-ws/fi/sessions', { ...ids, fromDate, toDate }, 'FI session lookup').catch(() => null);
-    sessionList = Array.isArray(sessionsResponse?.data?.sessionDetails) ? sessionsResponse.data.sessionDetails : [];
-    completedSession = sessionList.find(s => s?.status?.toUpperCase() === 'COMPLETED') || sessionList[0];
+    const fiInit = await request('/fiu-ws/fi/initiate', ids, 'FI initiation')
+      .catch(() => request('/fiu-ws/fi/initiate', { ...ids, fromDate, toDate }, 'FI initiation'))
+      .catch(() => null);
+    initiatedSessionId = String(fiInit?.data?.sessionId || fiInit?.sessionId || fiInit?.data?.id || '').trim();
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) await waitMs(1500);
+      sessionList = await lookupSessions();
+      completedSession = sessionList.find(s => String(s?.status || '').toUpperCase() === 'COMPLETED');
+      if (completedSession) break;
+    }
+    if (!completedSession) {
+      completedSession = sessionList[0];
+    }
   }
 
-  const sessionId = completedSession?.sessionId || completedSession?.id;
-  if (!sessionId) {
+  const sessionId = String(completedSession?.sessionId || completedSession?.id || initiatedSessionId || '').trim();
+
+  // 3. Fetch Statement (try sessionId+accountId, then direct trackingId+referenceId)
+  let stmtAccounts = [];
+  if (sessionId) {
+    const stmtBySession = await request('/fiu-ws/fi/fetch/JSON', { ...ids, sessionId, accountId }, 'statement fetch').catch(() => null);
+    stmtAccounts = extractStatementAccounts(stmtBySession);
+  }
+  if (!stmtAccounts.length) {
+    const stmtDirect = await request('/fiu-ws/fi/fetch/JSON', ids, 'statement fetch').catch(() => null);
+    stmtAccounts = extractStatementAccounts(stmtDirect);
+  }
+
+  if (!stmtAccounts.length) {
     throw uatError(404, 'FI session is still processing. Please try again in a few moments.');
   }
 
-  // 3. Fetch Statement
-  const stmtResponse = await request('/fiu-ws/fi/fetch/JSON', { ...ids, sessionId, accountId }, 'statement fetch');
-  const stmtAccounts = list(stmtResponse, 'statement fetch');
-  const foundAcc = stmtAccounts.find(item => item?.accountId === accountId) || stmtAccounts[0] || {};
+  const foundAcc =
+    stmtAccounts.find(item => item?.accountId === accountId && extractTransactions(item).length > 0) ||
+    stmtAccounts.find(item => extractTransactions(item).length > 0) ||
+    stmtAccounts.find(item => item?.accountId === accountId) ||
+    stmtAccounts[0] ||
+    {};
   const data = foundAcc.data || foundAcc;
   const rawTxns = extractTransactions(foundAcc);
   const sortedTxns = [...rawTxns].sort((a, b) => {
@@ -685,7 +739,7 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   const summary = data?.summary || data?.account?.summary || foundAcc?.summary || {};
 
   // 4. Fetch Analytics
-  const primaryId = String(foundAcc?.analysisId || data?.analysisId || sessionId).trim();
+  const primaryId = String(completedSession?.analysisId || foundAcc?.analysisId || data?.analysisId || sessionId || ids.referenceId).trim();
   let analyticsResponse;
   try {
     analyticsResponse = await request('/fiu-ws/analytics/fetch', { ...ids, analysisId: primaryId }, 'analytics fetch');
@@ -705,13 +759,13 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
 
   const statementPayload = {
     status: 'READY',
-    accountId,
-    accountNumber: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || accountId),
-    bankName: data?.bankName || foundAcc?.bankName || 'Axis Bank',
-    balance: summary.currentBalance || summary.balance || '16,344.28',
+    accountId: foundAcc?.accountId || accountId,
+    accountNumber: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || primaryAcc?.accountNumber || accountId),
+    bankName: data?.bankName || foundAcc?.bankName || foundAcc?.fipName || primaryAcc?.fipName || primaryAcc?.fipId || 'Bank Account',
+    balance: summary.currentBalance || summary.balance || '0.00',
     currency: summary.currency || 'INR',
     transactionCount: sortedTxns.length,
-    sessionId,
+    sessionId: sessionId || ids.trackingId,
     transactions: sortedTxns.map(item => {
       let d = item?.valueDate || item?.transactionTimestamp || item?.date || item?.txnDate || '';
       if (typeof d === 'string' && d.includes('T')) d = d.split('T')[0];
@@ -732,10 +786,10 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
   };
 
   try {
-    const serialized = JSON.stringify(statementPayload);
+    const serialized = sortedTxns.length > 0 ? JSON.stringify(statementPayload) : null;
     const updateRes = await query(
       `UPDATE lead_account_aggregator_uat_sessions
-       SET statement_json = ?,
+       SET statement_json = COALESCE(?, statement_json),
            reference_id = COALESCE(NULLIF(reference_id, ''), ?)
        WHERE tracking_id = ?`,
       [serialized, ids.referenceId, ids.trackingId]
