@@ -44,6 +44,20 @@ async function waitDrained(release) {
   for(let i=0;i<180;i++){let text='';try{text=cp.execFileSync('ss',['-Htn','state','established','sport','=',':'+release.port],{encoding:'utf8'}).trim()}catch{throw Error('Cannot verify legacy request drain')};if(!text){await pause(2000);let again=cp.execFileSync('ss',['-Htn','state','established','sport','=',':'+release.port],{encoding:'utf8'}).trim();if(!again)return;}await pause(500);}throw Error('Legacy release still has connections; it was kept running');
 }
 function stop(release){let pid=release.pid;if(release.managed)pid=Number(fs.readFileSync(path.join(location(release.id),'runtime/pid'),'utf8'));if(!Number.isSafeInteger(pid)||pid<=1)throw Error('Invalid release PID');try{process.kill(pid,'SIGTERM')}catch(error){if(error.code!=='ESRCH')throw error;}}
+async function verifyPublicUrl(url, errorMessage, check) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await pause(2000);
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(25000), headers: { 'Cache-Control': 'no-cache' } });
+      if (!response.ok || !(await check(response))) throw Error(errorMessage);
+      return;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
 async function switchTo(target,previous,verifyCandidate=false) {
   await start(target);
   if(verifyCandidate) {
@@ -55,10 +69,8 @@ async function switchTo(target,previous,verifyCandidate=false) {
   try{
     copyFrontend(target);switchProxy(target.port);
     const health=await httpRequest(target.port,'/api/health');if(health.status!==200)throw Error('Post-switch health failed');
-    const external=await fetch('https://payday-api.waqtmoney.com/api/health?_release='+encodeURIComponent(target.id)+'&t='+Date.now(),{signal:AbortSignal.timeout(15000),headers:{'Cache-Control':'no-cache'}});
-    if(!external.ok||external.headers.get('x-crm-release')!==target.id)throw Error('Public API release verification failed');
-    const frontend=await fetch('https://payday.waqtmoney.com/?_release='+encodeURIComponent(target.id)+'&t='+Date.now(),{signal:AbortSignal.timeout(15000),headers:{'Cache-Control':'no-cache'}});
-    if(!frontend.ok||!(await frontend.text()).includes('content="'+target.id+'"'))throw Error('Public frontend release verification failed');
+    await verifyPublicUrl('https://payday-api.waqtmoney.com/api/health?_release='+encodeURIComponent(target.id)+'&t='+Date.now(),'Public API release verification failed',res=>res.headers.get('x-crm-release')===target.id);
+    await verifyPublicUrl('https://payday.waqtmoney.com/?_release='+encodeURIComponent(target.id)+'&t='+Date.now(),'Public frontend release verification failed',async res=>(await res.text()).includes('content="'+target.id+'"'));
     await waitDrained(previous);
     await control(target,'activate','POST');
     atomic(stateFile,JSON.stringify({active:target,previous,changedAt:new Date().toISOString()},null,2));
