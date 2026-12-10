@@ -258,13 +258,13 @@ async function loadCollectionRows() {
     aadhaarsRows,
     cibilsRows,
   ] = await Promise.all([
-    referenceModel.all(`SELECT id, phone, email, address, pan, pan_number, gender, monthly_income, last_login_at FROM customers ORDER BY id DESC LIMIT 10000`).catch((err) => {
+    referenceModel.all(`SELECT id, phone, email, address, monthly_income, last_login_at FROM customers ORDER BY id DESC LIMIT 10000`).catch((err) => {
       console.error('[referenceController] customers query error:', err.message);
       return [];
     }),
 
     referenceModel.all(`
-      SELECT id, application_id, source_lead_id, full_name, mobile, email, office_email, dob, gender,
+      SELECT id, application_id, source_lead_id, full_name, mobile, email, office_email, dob,
         pan_number, aadhaar_masked, aadhaar_number, office_address, city, pincode,
         reference1_name, reference1_mobile, reference1_relation,
         reference2_name, reference2_mobile, reference2_relation,
@@ -287,7 +287,7 @@ async function loadCollectionRows() {
     }),
 
     referenceModel.all(`
-      SELECT id, application_id, lead_id, mobile, full_name, pan, gender, email, score,
+      SELECT id, application_id, lead_id, mobile, full_name, pan, email, score,
         CASE WHEN COALESCE(pan, '') = '' THEN raw_response ELSE NULL END AS raw_response,
         CASE WHEN COALESCE(pan, '') = '' THEN analysis_json ELSE NULL END AS analysis_json
       FROM cibil_reports ORDER BY id DESC LIMIT 10000
