@@ -188,11 +188,11 @@ export function NewAccountAggregatorCard({
             </div>
             <div>
               <h4 className="text-sm font-bold text-slate-900 leading-tight">New Account Aggregator</h4>
-              <p className="text-[11px] text-slate-500">CRIF Orchestrator UAT · Direct CRM Test</p>
+              <p className="text-[11px] text-slate-500">CRIF Orchestrator · Direct CRM</p>
             </div>
           </div>
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-            Active UAT
+            Active
           </span>
         </div>
 
