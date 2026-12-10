@@ -1003,10 +1003,14 @@ async function listCreditQueue() {
       `).catch(() => []),
 
       query(`
-        SELECT id, application_id, lead_id, status, submitted_by, proceeded_by, submitted_at, notes,
-               TIMESTAMPDIFF(HOUR, submitted_at, CURRENT_TIMESTAMP) AS handoffAgeHours
-        FROM lead_credit_handoffs
-        ORDER BY id ASC
+        SELECT lch.id, lch.application_id, lch.lead_id, lch.status, lch.submitted_by, lch.proceeded_by, lch.submitted_at, lch.notes,
+               TIMESTAMPDIFF(HOUR, lch.submitted_at, CURRENT_TIMESTAMP) AS handoffAgeHours
+        FROM lead_credit_handoffs lch
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_credit_handoffs
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON lch.id = latest.max_id
       `).catch(() => []),
 
       query(`
@@ -1016,9 +1020,13 @@ async function listCreditQueue() {
       `).catch(() => []),
 
       query(`
-        SELECT id, application_id, lead_id, disposition, created_at
-        FROM lead_call_logs
-        ORDER BY id ASC
+        SELECT lcl.id, lcl.application_id, lcl.lead_id, lcl.disposition, lcl.created_at
+        FROM lead_call_logs lcl
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_call_logs
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON lcl.id = latest.max_id
       `).catch(() => []),
     ]);
 
@@ -1445,27 +1453,39 @@ async function listCreditApplications(filters = {}) {
 
     const [handoffs, cams, sanctions, agreements, accountingEvents, loansList, aaSessions, docCounts] = await Promise.all([
       query(`
-        SELECT application_id, lead_id, status, submitted_by, proceeded_by, ${dateTimeSql('submitted_at')} AS submitted_at,
-               reviewed_by, ${dateTimeSql('reviewed_at')} AS reviewed_at, decision, decision_notes,
-               TIMESTAMPDIFF(HOUR, submitted_at, CURRENT_TIMESTAMP) AS handoffAgeHours
-        FROM lead_credit_handoffs
-        ORDER BY id ASC
+        SELECT lch.application_id, lch.lead_id, lch.status, lch.submitted_by, lch.proceeded_by, ${dateTimeSql('lch.submitted_at')} AS submitted_at,
+               lch.reviewed_by, ${dateTimeSql('lch.reviewed_at')} AS reviewed_at, lch.decision, lch.decision_notes,
+               TIMESTAMPDIFF(HOUR, lch.submitted_at, CURRENT_TIMESTAMP) AS handoffAgeHours
+        FROM lead_credit_handoffs lch
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_credit_handoffs
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON lch.id = latest.max_id
       `).catch(() => []),
 
       query(`
-        SELECT id, application_id, lead_id, status, version, ${dateTimeSql('created_at')} AS created_at
-        FROM lead_cam_sheets
-        ORDER BY id ASC
+        SELECT lcs.id, lcs.application_id, lcs.lead_id, lcs.status, lcs.version, ${dateTimeSql('lcs.created_at')} AS created_at
+        FROM lead_cam_sheets lcs
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_cam_sheets
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON lcs.id = latest.max_id
       `).catch(() => []),
 
       query(`
-        SELECT id, application_id, lead_id, agreement_number, email_status, ${dateTimeSql('sent_at')} AS sent_at,
-               pdf_path, whatsapp_status, whatsapp_error, ${dateTimeSql('whatsapp_sent_at')} AS whatsapp_sent_at,
-               principal_amount, disbursed_amount, repayment_amount,
-               customer_decision, ${dateTimeSql('customer_decision_at')} AS customer_decision_at, customer_decision_ip,
-               decision_token, acceptance_proof_path
-        FROM lead_sanctions
-        ORDER BY id ASC
+        SELECT ls.id, ls.application_id, ls.lead_id, ls.agreement_number, ls.email_status, ${dateTimeSql('ls.sent_at')} AS sent_at,
+               ls.pdf_path, ls.whatsapp_status, ls.whatsapp_error, ${dateTimeSql('ls.whatsapp_sent_at')} AS whatsapp_sent_at,
+               ls.principal_amount, ls.disbursed_amount, ls.repayment_amount,
+               ls.customer_decision, ${dateTimeSql('ls.customer_decision_at')} AS customer_decision_at, ls.customer_decision_ip,
+               ls.decision_token, ls.acceptance_proof_path
+        FROM lead_sanctions ls
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_sanctions
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON ls.id = latest.max_id
       `).catch(() => []),
 
       query(`
@@ -1480,10 +1500,14 @@ async function listCreditApplications(filters = {}) {
       `).catch(() => []),
 
       query(`
-        SELECT application_id, lead_id, ${dateTimeSql('occurred_at')} AS occurred_at, actor
-        FROM lead_status_events
-        WHERE stage_key = 'accounting_handoff'
-        ORDER BY id ASC
+        SELECT lse.application_id, lse.lead_id, ${dateTimeSql('lse.occurred_at')} AS occurred_at, lse.actor
+        FROM lead_status_events lse
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_status_events
+          WHERE stage_key = 'accounting_handoff'
+          GROUP BY COALESCE(NULLIF(application_id, ''), lead_id)
+        ) latest ON lse.id = latest.max_id
       `).catch(() => []),
 
       query(`
@@ -1491,9 +1515,13 @@ async function listCreditApplications(filters = {}) {
       `).catch(() => []),
 
       query(`
-        SELECT application_id, tracking_id, status, fip_name
-        FROM lead_account_aggregator_sessions
-        ORDER BY id ASC
+        SELECT aas.application_id, aas.tracking_id, aas.status, aas.fip_name
+        FROM lead_account_aggregator_sessions aas
+        INNER JOIN (
+          SELECT MAX(id) AS max_id
+          FROM lead_account_aggregator_sessions
+          GROUP BY application_id
+        ) latest ON aas.id = latest.max_id
       `).catch(() => []),
 
       query(`

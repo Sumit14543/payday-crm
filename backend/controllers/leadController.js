@@ -41,28 +41,60 @@ async function getLead(req, res) {
 
   const { query } = require('../config/db');
 
-  // Fetch past loans history for this customer (by matching phone, email, PAN, or Aadhaar for full security)
-  const clauses = [];
-  const params = [];
-  if (lead.phone) { clauses.push('la.mobile = ?'); params.push(lead.phone); }
-  if (lead.email) { clauses.push('la.email = ?'); params.push(lead.email); }
-  if (lead.panNumber) { clauses.push('la.pan_number = ?'); params.push(lead.panNumber); }
-  if (lead.aadhaarNumber) { clauses.push('la.aadhaar_number = ?'); params.push(lead.aadhaarNumber); }
-  if (lead.aadhaarUniqueId) { clauses.push('la.aadhaar_unique_id = ?'); params.push(lead.aadhaarUniqueId); }
+  // Fetch past loans history for this customer using indexed per-column lookups
+  const lookupBranches = [];
+  const lookupParams = [];
+  if (lead.phone) { lookupBranches.push('SELECT id, application_id FROM loan_applications WHERE mobile = ?'); lookupParams.push(lead.phone); }
+  if (lead.email) { lookupBranches.push('SELECT id, application_id FROM loan_applications WHERE email = ?'); lookupParams.push(lead.email); }
+  if (lead.panNumber) { lookupBranches.push('SELECT id, application_id FROM loan_applications WHERE pan_number = ?'); lookupParams.push(lead.panNumber); }
+  if (lead.aadhaarNumber) { lookupBranches.push('SELECT id, application_id FROM loan_applications WHERE aadhaar_number = ?'); lookupParams.push(lead.aadhaarNumber); }
+  if (lead.aadhaarUniqueId) { lookupBranches.push('SELECT id, application_id FROM loan_applications WHERE aadhaar_unique_id = ?'); lookupParams.push(lead.aadhaarUniqueId); }
 
   let pastLoans = [];
-  if (clauses.length > 0) {
-    pastLoans = await query(`
-      SELECT DISTINCT
-        l.id, l.principal, l.total_amount AS totalAmount, l.amount_paid AS amountPaid, l.balance,
-        COALESCE((SELECT DATE(disbursed_at) FROM lead_accounting_payments WHERE loan_id = l.id ORDER BY id DESC LIMIT 1), l.start_date) AS startDate, l.due_date AS dueDate, l.status, l.payment_status AS paymentStatus,
-        l.created_at
-      FROM loans l
-      JOIN loan_repayment_schedule sched ON l.id = sched.loan_id
-      JOIN loan_applications la ON (la.application_id = sched.application_id OR la.id = sched.lead_id)
-      WHERE ${clauses.join(' OR ')}
-      ORDER BY l.created_at DESC
-    `, params);
+  if (lookupBranches.length > 0) {
+    const matchedApps = await query(`${lookupBranches.join(' UNION DISTINCT ')} LIMIT 50`, lookupParams);
+    const appIds = Array.from(new Set(matchedApps.map(a => String(a.application_id || '').trim()).filter(Boolean)));
+    const leadIds = Array.from(new Set(matchedApps.map(a => a.id).filter(Boolean).map(v => String(v))));
+
+    const schedBranches = [];
+    const schedParams = [];
+    if (appIds.length > 0) {
+      schedBranches.push(`SELECT DISTINCT loan_id FROM loan_repayment_schedule WHERE application_id IN (${appIds.map(() => '?').join(', ')})`);
+      schedParams.push(...appIds);
+    }
+    if (leadIds.length > 0) {
+      schedBranches.push(`SELECT DISTINCT loan_id FROM loan_repayment_schedule WHERE lead_id IN (${leadIds.map(() => '?').join(', ')})`);
+      schedParams.push(...leadIds);
+    }
+
+    if (schedBranches.length > 0) {
+      const schedRows = await query(schedBranches.join(' UNION DISTINCT '), schedParams);
+      const loanIds = Array.from(new Set(schedRows.map(r => r.loan_id).filter(Boolean)));
+      if (loanIds.length > 0) {
+        const loanPh = loanIds.map(() => '?').join(', ');
+        const [loansRows, payDates] = await Promise.all([
+          query(`
+            SELECT l.id, l.principal, l.total_amount AS totalAmount, l.amount_paid AS amountPaid, l.balance,
+                   l.start_date AS startDate, l.due_date AS dueDate, l.status, l.payment_status AS paymentStatus,
+                   l.created_at
+            FROM loans l
+            WHERE l.id IN (${loanPh})
+            ORDER BY l.created_at DESC
+          `, loanIds),
+          query(`
+            SELECT loan_id, DATE(MAX(disbursed_at)) AS disbursedDate
+            FROM lead_accounting_payments
+            WHERE loan_id IN (${loanPh})
+            GROUP BY loan_id
+          `, loanIds).catch(() => []),
+        ]);
+        const disbursedDateByLoan = new Map((payDates || []).map(p => [String(p.loan_id), p.disbursedDate]));
+        pastLoans = (loansRows || []).map(l => ({
+          ...l,
+          startDate: disbursedDateByLoan.get(String(l.id)) || l.startDate,
+        }));
+      }
+    }
   }
 
   assertLeadAccess(req.user, lead);

@@ -1999,11 +1999,11 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
     }
   };
 
-  const loadAaStatus = useCallback(async (isInitial = false) => {
+  const loadAaStatus = useCallback(async (isInitial = false, forceRefresh = false) => {
     if (!leadId) return;
     if (isInitial) setIsAaLoading(true);
     try {
-      const res = await apiGet<any>(`/account-aggregator/leads/${encodeURIComponent(leadId)}/status`);
+      const res = await apiGet<any>(`/account-aggregator/leads/${encodeURIComponent(leadId)}/status${forceRefresh ? "?refresh=true" : ""}`);
       const payload = res?.data || res;
       if (payload && (payload.hasSession || payload.session || payload.status === "ACTIVE" || payload.status === "PENDING")) {
         const sessionObj = payload.session || (payload.hasSession ? payload : null);
@@ -7107,7 +7107,7 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
                           type="button"
                           onClick={async () => {
                             setIsAaRefreshing(true);
-                            await loadAaStatus();
+                            await loadAaStatus(false, true);
                             setIsAaRefreshing(false);
                             toast.success("Account Aggregator status updated");
                           }}

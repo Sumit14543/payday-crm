@@ -120,7 +120,7 @@ const config = {
     password: process.env.DB_PASSWORD ?? process.env.DB_PASS ?? '',
     port: readNumber(process.env.DB_PORT, 3306),
     database: process.env.DB_NAME || 'waqt-finance',
-    connectionLimit: readNumber(process.env.DB_CONNECTION_LIMIT, 10),
+    connectionLimit: readNumber(process.env.DB_CONNECTION_LIMIT, 25),
     autoCreate: readBoolean(process.env.DB_AUTO_CREATE, false),
   },
   bifrost: {

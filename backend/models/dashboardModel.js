@@ -1,6 +1,16 @@
 const { query } = require('../config/db');
 const leadModel = require('./leadModel');
 const telecallerModel = require('./telecallerModel');
+const { createTenantCache } = require('../utils/tenantCache');
+
+const DASHBOARD_CACHE_TTL_MS = 15 * 1000;
+const dashboardStatsCache = createTenantCache(DASHBOARD_CACHE_TTL_MS);
+const accountantDashboardCache = createTenantCache(DASHBOARD_CACHE_TTL_MS);
+
+function invalidateStatsCache() {
+  dashboardStatsCache.clear();
+  accountantDashboardCache.clear();
+}
 
 function buildRecentMonthsWindow(now = new Date(), monthsCount = 6) {
   const months = [];
@@ -72,7 +82,7 @@ function inferStateCode(city, pincode) {
   return 'Other';
 }
 
-async function getStats() {
+async function loadDashboardStats() {
   const now = new Date();
   const currentMonth = now.getMonth() + 1;
   const currentYear = now.getFullYear();
@@ -317,7 +327,13 @@ async function getStats() {
   };
 }
 
-async function getAccountantDashboard() {
+async function getStats() {
+  const cached = dashboardStatsCache.get();
+  if (cached) return cached;
+  return dashboardStatsCache.getOrLoad('stats', loadDashboardStats);
+}
+
+async function loadAccountantDashboard() {
   const [
     queue,
     recentPayments,
@@ -406,4 +422,10 @@ async function getAccountantDashboard() {
   };
 }
 
-module.exports = { getAccountantDashboard, getStats };
+async function getAccountantDashboard() {
+  const cached = accountantDashboardCache.get();
+  if (cached) return cached;
+  return accountantDashboardCache.getOrLoad('accountant', loadAccountantDashboard);
+}
+
+module.exports = { getAccountantDashboard, getStats, invalidateStatsCache };

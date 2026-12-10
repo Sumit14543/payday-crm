@@ -102,7 +102,7 @@ async function listTeam(req, res) {
   return success(res, rows);
 }
 
-const COLLECTIONS_CACHE_TTL_MS = 5 * 1000; // 5 seconds
+const COLLECTIONS_CACHE_TTL_MS = 15 * 1000; // 15 seconds
 const collectionsListCache = createTenantCache(COLLECTIONS_CACHE_TTL_MS);
 
 function invalidateCollectionsCache() {

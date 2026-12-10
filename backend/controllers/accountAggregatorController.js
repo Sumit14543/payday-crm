@@ -130,6 +130,27 @@ function isUUID(str) {
   return typeof str === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str.trim());
 }
 
+function hasPopulatedAaTransactions(analytics) {
+  if (!analytics) return false;
+  const raw = analytics.rawAnalyticsJson || analytics.analytics;
+  if (typeof raw === 'string') {
+    return raw.includes('transaction') && !raw.includes('"transactions":[]');
+  }
+  const fi = raw?.rawFiData || raw?.analytics?.rawFiData || raw || {};
+  if (Array.isArray(fi.transactions) && fi.transactions.length > 0) return true;
+  for (const key of Object.keys(fi)) {
+    const accObj = fi[key];
+    const txns =
+      accObj?.data?.account?.transactions?.transaction ||
+      accObj?.data?.account?.transactions ||
+      accObj?.account?.transactions?.transaction ||
+      accObj?.transactions?.transaction ||
+      accObj?.transactions;
+    if (Array.isArray(txns) && txns.length > 0) return true;
+  }
+  return false;
+}
+
 async function getStatus(req, res) {
   const leadId = req.params.id;
   const lead = await leadModel.findById(leadId);
@@ -141,6 +162,19 @@ async function getStatus(req, res) {
       hasSession: false,
       status: 'NOT_INITIATED',
     });
+  }
+
+  const forceRefresh = String(req.query?.refresh || '').toLowerCase() === 'true';
+  const sessionStatusUpper = String(session.status || '').toUpperCase();
+  if (!forceRefresh && ['ACTIVE', 'COMPLETED', 'APPROVED', 'SUCCESS'].includes(sessionStatusUpper)) {
+    const cachedAnalytics = await accountAggregatorModel.findLatestAnalyticsByApplicationId(lead.id, lead.rawId);
+    if (hasPopulatedAaTransactions(cachedAnalytics)) {
+      return success(res, {
+        hasSession: true,
+        session,
+        analytics: cachedAnalytics,
+      });
+    }
   }
 
   let crifStatus = {};
