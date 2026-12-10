@@ -228,25 +228,37 @@ async function findLatestAnalyticsByApplicationId(applicationId, secondaryId) {
       created_at AS createdAt
     FROM lead_account_aggregator_analytics
     WHERE ${whereClause}
-    ORDER BY
-      CASE
-        WHEN raw_analytics_json LIKE '%transaction%' AND raw_analytics_json NOT LIKE '%"transactions":[]%' THEN 2
-        WHEN raw_analytics_json LIKE '%accountDetails%' THEN 1
-        ELSE 0
-      END DESC,
-      id DESC
-    LIMIT 1
+    ORDER BY id DESC
+    LIMIT 10
   `, params);
 
-  if (!rows[0]) return null;
+  if (!rows || !rows[0]) return null;
+
+  const scoreRow = (row) => {
+    const rawText = String(row.rawAnalyticsJson || '');
+    if (rawText.includes('transaction') && !rawText.includes('"transactions":[]')) return 2;
+    if (rawText.includes('accountDetails')) return 1;
+    return 0;
+  };
+
+  let bestRow = rows[0];
+  let bestScore = scoreRow(rows[0]);
+  for (let i = 1; i < rows.length; i += 1) {
+    const candidateScore = scoreRow(rows[i]);
+    if (candidateScore > bestScore) {
+      bestRow = rows[i];
+      bestScore = candidateScore;
+    }
+    if (bestScore === 2) break;
+  }
 
   let parsedRaw = {};
   try {
-    parsedRaw = JSON.parse(rows[0].rawAnalyticsJson || '{}');
+    parsedRaw = JSON.parse(bestRow.rawAnalyticsJson || '{}');
   } catch {}
 
   return {
-    ...rows[0],
+    ...bestRow,
     analytics: parsedRaw,
   };
 }

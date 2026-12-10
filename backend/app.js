@@ -1,4 +1,5 @@
 const express = require('express');
+const zlib = require('zlib');
 require('./config/env');
 const apiRoutes = require('./routes');
 const cashfreeWebhookController = require('./controllers/cashfreeWebhookController');
@@ -109,6 +110,37 @@ app.get('/', (req, res) => {
   });
 });
 
+app.use('/api', (req, res, next) => {
+  if (req.method === 'HEAD') return next();
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding)) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent || body === undefined) return origJson(body);
+    let jsonText;
+    try {
+      jsonText = JSON.stringify(body);
+    } catch {
+      return origJson(body);
+    }
+    if (Buffer.byteLength(jsonText) < 1024) return origJson(body);
+    zlib.gzip(jsonText, (err, gz) => {
+      if (err || res.headersSent) {
+        if (!res.headersSent) origJson(body);
+        return;
+      }
+      res.setHeader('Content-Encoding', 'gzip');
+      if (typeof res.vary === 'function') res.vary('Accept-Encoding');
+      else res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.removeHeader('Content-Length');
+      res.end(gz);
+    });
+    return res;
+  };
+  next();
+});
 app.use('/api', apiRoutes);
 
 

@@ -62,9 +62,11 @@ async function findCaseById(caseId) {
 
 const SUMMARY_CACHE_TTL_MS = 15 * 1000; // 15 seconds cache
 const summaryCache = createTenantCache(SUMMARY_CACHE_TTL_MS);
+const reportsCache = createTenantCache(SUMMARY_CACHE_TTL_MS);
 
 function invalidateSummaryCache() {
   summaryCache.clear();
+  reportsCache.clear();
 }
 
 const getSyncState = createTenantState(() => ({ lastSyncAt: 0, inProgress: false }));
@@ -179,6 +181,38 @@ async function getActivity(caseId) {
   const loanId = collectionCase ? collectionCase.loanId : '';
   const customerId = collectionCase ? collectionCase.customerId : '';
 
+  const cleanLoan = String(loanId || '').trim();
+  const strippedLoan = cleanLoan.toUpperCase().replace(/[\s\-_]/g, '').replace(/^LN/, '');
+  const loanCandidates = Array.from(new Set([
+    cleanLoan,
+    strippedLoan,
+    strippedLoan ? `LN${strippedLoan}` : '',
+  ].filter(Boolean)));
+
+  const fetchRepayments = async () => {
+    if (loanCandidates.length > 0) {
+      const fastRows = await query(`
+        SELECT id, loan_id AS loanId, customer_id AS customerId, amount, method, reference, status, received_by AS receivedBy, received_at AS receivedAt, metadata, created_at AS createdAt
+        FROM loan_repayments
+        WHERE loan_id IN (?)
+        ORDER BY created_at DESC, id DESC
+        LIMIT 30
+      `, [loanCandidates]);
+      if (fastRows && fastRows.length > 0) return fastRows;
+    }
+    return query(`
+      SELECT id, loan_id AS loanId, customer_id AS customerId, amount, method, reference, status, received_by AS receivedBy, received_at AS receivedAt, metadata, created_at AS createdAt
+      FROM loan_repayments
+      WHERE (
+        loan_id = ?
+        OR TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(loan_id), ' ', ''), '-', ''), '_', '')) = TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(?), ' ', ''), '-', ''), '_', ''))
+        OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.caseId')) = ?
+      )
+      ORDER BY created_at DESC, id DESC
+      LIMIT 30
+    `, [loanId, loanId, caseId]);
+  };
+
   const [calls, followups, ptps, payments] = await Promise.all([
     query(`
       SELECT id, case_id AS caseId, loan_id AS loanId, disposition, sub_disposition AS subDisposition,
@@ -205,17 +239,7 @@ async function getActivity(caseId) {
       ORDER BY ptp_date DESC, id DESC
       LIMIT 30
     `, [caseId]),
-    query(`
-      SELECT id, loan_id AS loanId, customer_id AS customerId, amount, method, reference, status, received_by AS receivedBy, received_at AS receivedAt, metadata, created_at AS createdAt
-      FROM loan_repayments
-      WHERE (
-        loan_id = ?
-        OR TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(loan_id), ' ', ''), '-', ''), '_', '')) = TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(?), ' ', ''), '-', ''), '_', ''))
-        OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.caseId')) = ?
-      )
-      ORDER BY created_at DESC, id DESC
-      LIMIT 30
-    `, [loanId, loanId, caseId]),
+    fetchRepayments(),
   ]);
 
   const parsedPayments = (payments || []).map((p) => {
@@ -377,7 +401,10 @@ async function updatePtpStatus(collectionCase, ptpId, payload = {}) {
 }
 
 async function getCollectionReports() {
-  const [summary, rows, recentPayments, ptpRows] = await Promise.all([
+  const cached = reportsCache.get();
+  if (cached) return cached;
+  return reportsCache.getOrLoad('data', async () => {
+    const [summary, rows, recentPayments, ptpRows] = await Promise.all([
     getSummary(),
     query(`
       SELECT
@@ -460,6 +487,7 @@ async function getCollectionReports() {
     }, {}),
     summary,
   };
+  }, { cacheEmpty: false });
 }
 
 async function syncOverdueLoans(options = {}) {

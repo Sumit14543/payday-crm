@@ -1,9 +1,18 @@
 const fs = require('fs');
 const path = require('path');
 const { UPLOADS_ROOT } = require('../config/uploads');
-const { query } = require('../config/db');
+const { query, tenantLocalStorage } = require('../config/db');
 const { clean, generateApplicationId, likeParams } = require('../utils/strings');
 const crmUserModel = require('./crmUserModel');
+
+const AUTO_ASSIGN_THROTTLE_MS = 30 * 1000;
+const autoAssignScopes = new WeakMap();
+const defaultAutoAssignScope = {};
+function getAutoAssignState() {
+  const scope = tenantLocalStorage?.getStore?.()?.pool || defaultAutoAssignScope;
+  if (!autoAssignScopes.has(scope)) autoAssignScopes.set(scope, { lastRunAt: 0, pending: null });
+  return autoAssignScopes.get(scope);
+}
 
 const TEXT_COLLATION = 'utf8mb4_unicode_ci';
 const LEGACY_UPLOAD_BASE_URL = 'https://api.waqtmoney.com';
@@ -722,9 +731,15 @@ function isTelecallerActive(assignedTo, activeTelecallers = []) {
 }
 
 async function autoAssignUnassignedLeads() {
+  const state = getAutoAssignState();
+  if (state.pending) return state.pending;
+  if (Date.now() - state.lastRunAt < AUTO_ASSIGN_THROTTLE_MS) return 0;
+
+  state.pending = (async () => {
   try {
     const telecallers = await crmUserModel.listActiveTelecallers();
     if (!telecallers || telecallers.length === 0) {
+      state.lastRunAt = Date.now();
       return 0;
     }
 
@@ -742,6 +757,7 @@ async function autoAssignUnassignedLeads() {
     `);
 
     if (!unassignedRows || unassignedRows.length === 0) {
+      state.lastRunAt = Date.now();
       return 0;
     }
 
@@ -811,11 +827,17 @@ async function autoAssignUnassignedLeads() {
       }
     }
 
+    state.lastRunAt = Date.now();
     return assignedCount;
   } catch (error) {
     console.error('Error in autoAssignUnassignedLeads:', error);
     return 0;
+  } finally {
+    state.pending = null;
   }
+  })();
+
+  return state.pending;
 }
 
 function isMissingRejectedAtError(err) {
