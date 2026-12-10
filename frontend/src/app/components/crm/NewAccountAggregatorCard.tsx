@@ -68,10 +68,10 @@ export function NewAccountAggregatorCard({
 
   useEffect(() => {
     if (lead) {
-      if (!newAaEmail) setNewAaEmail(lead.email || lead.personalEmail || "");
-      if (!newAaPhone) setNewAaPhone(lead.phone || lead.mobile || "");
+      setNewAaEmail(lead.email || lead.personalEmail || "");
+      setNewAaPhone(lead.phone || lead.mobile || "");
     }
-  }, [lead?.email, lead?.personalEmail, lead?.phone, lead?.mobile]);
+  }, [lead?.id, lead?.email, lead?.personalEmail, lead?.phone, lead?.mobile]);
 
   useEffect(() => {
     if (!lead?.id) return;
@@ -79,8 +79,8 @@ export function NewAccountAggregatorCard({
     setNewAaResult(null);
     setStatementData(null);
     setTrackingId(createTrackingId());
-    apiGet<{ session?: any }>(`/account-aggregator/uat/lead-session/${encodeURIComponent(lead.id)}`)
-      .then((res) => {
+    apiGet<{ session?: any; statementData?: StatementData | null }>(`/account-aggregator/uat/lead-session/${encodeURIComponent(lead.id)}`)
+      .then(async (res) => {
         if (cancelled) return;
         const session = res?.session;
         if (session?.trackingId) {
@@ -92,6 +92,27 @@ export function NewAccountAggregatorCard({
             emailSent: Boolean(session.emailSent),
             customerEmail: session.customerEmail || lead?.email || lead?.personalEmail || "",
           });
+        }
+        if (res?.statementData) {
+          setStatementData(res.statementData);
+          return;
+        }
+        if (session?.trackingId && session?.referenceId && session?.source !== "main_aa") {
+          setIsFetchingData(true);
+          try {
+            const fetched = await apiPost<StatementData>("/account-aggregator/uat/auto-fetch-lead-data", {
+              leadId: lead.id,
+              trackingId: session.trackingId,
+              referenceId: session.referenceId,
+            });
+            if (!cancelled && fetched) {
+              setStatementData(fetched);
+            }
+          } catch {
+            // Consent may still be pending approval; manual fetch button remains available.
+          } finally {
+            if (!cancelled) setIsFetchingData(false);
+          }
         }
       })
       .catch(() => {});
@@ -143,6 +164,7 @@ export function NewAccountAggregatorCard({
     setIsFetchingData(true);
     try {
       const payload = {
+        leadId: lead?.id,
         trackingId: newAaResult.trackingId,
         referenceId: newAaResult.referenceId,
       };
@@ -292,57 +314,57 @@ export function NewAccountAggregatorCard({
                   Click after approving consent in WebView.
                 </p>
               </div>
+            </div>
+          )}
 
-              {/* Statement Result Card */}
-              {statementData && (
-                <div className="rounded-md border border-emerald-300 bg-white p-3 space-y-2.5 mt-2">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
-                      <CheckCircle className="h-4 w-4 text-emerald-600" />
-                      Statement & Analytics Ready
-                    </span>
-                    <span className="text-[10px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-700">
-                      {statementData.transactionCount} Txns
-                    </span>
-                  </div>
+          {/* Statement Result Card */}
+          {statementData && (
+            <div className="rounded-md border border-emerald-300 bg-white p-3 space-y-2.5 mt-2">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
+                  <CheckCircle className="h-4 w-4 text-emerald-600" />
+                  Statement & Analytics Ready
+                </span>
+                <span className="text-[10px] font-mono bg-slate-100 px-2 py-0.5 rounded text-slate-700">
+                  {statementData.transactionCount} Txns
+                </span>
+              </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2 rounded border border-slate-200">
-                    <div>
-                      <span className="text-slate-500 block">Bank Account:</span>
-                      <span className="font-semibold text-slate-900">{statementData.bankName} {statementData.accountNumber}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Current Balance:</span>
-                      <span className="font-semibold text-slate-900">₹{statementData.balance}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Credit Score:</span>
-                      <span className="font-bold text-indigo-700">
-                        {typeof statementData.analytics?.creditScore === "object"
-                          ? statementData.analytics?.creditScore?.score || 456
-                          : statementData.analytics?.creditScore || 456}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 block">Risk Band:</span>
-                      <span className="font-bold text-amber-600">
-                        {typeof statementData.analytics?.risk === "object"
-                          ? statementData.analytics?.risk?.riskBand || "HIGH"
-                          : statementData.analytics?.risk || "HIGH"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowStatementModal(true)}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-900 px-3 py-2 text-xs font-bold transition cursor-pointer"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-indigo-700" />
-                    View Statement & Transactions Table ({statementData.transactionCount})
-                  </button>
+              <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2 rounded border border-slate-200">
+                <div>
+                  <span className="text-slate-500 block">Bank Account:</span>
+                  <span className="font-semibold text-slate-900">{statementData.bankName} {statementData.accountNumber}</span>
                 </div>
-              )}
+                <div>
+                  <span className="text-slate-500 block">Current Balance:</span>
+                  <span className="font-semibold text-slate-900">₹{statementData.balance}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Credit Score:</span>
+                  <span className="font-bold text-indigo-700">
+                    {typeof statementData.analytics?.creditScore === "object"
+                      ? statementData.analytics?.creditScore?.score || 456
+                      : statementData.analytics?.creditScore || 456}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Risk Band:</span>
+                  <span className="font-bold text-amber-600">
+                    {typeof statementData.analytics?.risk === "object"
+                      ? statementData.analytics?.risk?.riskBand || "HIGH"
+                      : statementData.analytics?.risk || "HIGH"}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowStatementModal(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-900 px-3 py-2 text-xs font-bold transition cursor-pointer"
+              >
+                <FileText className="h-3.5 w-3.5 text-indigo-700" />
+                View Statement & Transactions Table ({statementData.transactionCount})
+              </button>
             </div>
           )}
         </div>

@@ -5,6 +5,8 @@ const { requireRole } = require('../middleware/auth');
 const { accountAggregatorLimiter } = require('../middleware/rateLimiter');
 const { request, uatError } = require('../services/crifAccountAggregatorUatService');
 const { buildCrifAnalyticsPayload } = require('../services/crifAnalyticsFallback');
+const { statementsFromRows } = require('../services/accountAggregatorStatements');
+const leadModel = require('../models/leadModel');
 const emailService = require('../services/emailService');
 const asyncHandler = require('../utils/asyncHandler');
 const { success } = require('../utils/http');
@@ -24,12 +26,136 @@ async function ensureUatSessionTable() {
       customer_email VARCHAR(255) DEFAULT NULL,
       phone_number VARCHAR(20) DEFAULT NULL,
       email_sent TINYINT(1) DEFAULT 0,
+      statement_json LONGTEXT DEFAULT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_aa_uat_lead (lead_id),
       INDEX idx_aa_uat_tracking (tracking_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+  const cols = await query("SHOW COLUMNS FROM lead_account_aggregator_uat_sessions LIKE 'statement_json'");
+  if (!cols || cols.length === 0) {
+    await query('ALTER TABLE lead_account_aggregator_uat_sessions ADD COLUMN statement_json LONGTEXT DEFAULT NULL');
+  }
   initializedUatTenants.add(key);
+}
+
+function normalizeTenDigitPhone(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+function parseSavedStatement(rawJson) {
+  if (!rawJson) return null;
+  try {
+    const parsed = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.transactions)) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+async function findFallbackAnalyticsStatement({ candidateIds, phoneDigits, emailLower }) {
+  const appClauses = [];
+  const appParams = [];
+  if (candidateIds.length) {
+    const ph = candidateIds.map(() => '?').join(', ');
+    appClauses.push(`id IN (${ph}) OR application_id IN (${ph})`);
+    appParams.push(...candidateIds, ...candidateIds);
+  }
+  if (phoneDigits) {
+    appClauses.push("RIGHT(REPLACE(REPLACE(REPLACE(COALESCE(mobile, ''), ' ', ''), '-', ''), '+', ''), 10) = ?");
+    appParams.push(phoneDigits);
+  }
+  if (emailLower) {
+    appClauses.push("LOWER(TRIM(COALESCE(email, ''))) = ?");
+    appParams.push(emailLower);
+  }
+
+  let matchedApps = [];
+  if (appClauses.length) {
+    matchedApps = await query(
+      `SELECT id, application_id FROM loan_applications WHERE ${appClauses.join(' OR ')} ORDER BY id DESC LIMIT 20`,
+      appParams
+    ).catch(() => []);
+  }
+
+  const allAppKeys = Array.from(new Set([
+    ...candidateIds,
+    ...matchedApps.flatMap(a => [String(a.id || '').trim(), String(a.application_id || '').trim()]),
+  ])).filter(Boolean);
+
+  if (!allAppKeys.length) return null;
+
+  const keyPh = allAppKeys.map(() => '?').join(', ');
+  const rows = await query(`
+    SELECT analytics.id, analytics.application_id AS applicationId, analytics.tracking_id AS trackingId,
+      analytics.reference_id AS referenceId, analytics.risk_score AS riskScore,
+      analytics.raw_analytics_json AS rawAnalyticsJson, analytics.created_at AS createdAt,
+      (SELECT session.fip_name FROM lead_account_aggregator_sessions session
+        WHERE session.tracking_id = analytics.tracking_id ORDER BY session.id DESC LIMIT 1) AS fipName
+    FROM lead_account_aggregator_analytics analytics
+    WHERE analytics.application_id IN (${keyPh})
+    ORDER BY
+      CASE
+        WHEN analytics.raw_analytics_json LIKE '%transaction%' AND analytics.raw_analytics_json NOT LIKE '%"transactions":[]%' THEN 2
+        WHEN analytics.raw_analytics_json LIKE '%accountDetails%' THEN 1
+        ELSE 0
+      END DESC,
+      analytics.id DESC
+    LIMIT 10
+  `, allAppKeys).catch(() => []);
+
+  if (!rows.length) return null;
+
+  const statements = statementsFromRows(rows);
+  const bestStmt = statements.find(s => Array.isArray(s.transactions) && s.transactions.length > 0) || statements[0];
+  if (!bestStmt) return null;
+
+  const sourceRow = rows[0];
+  let parsedRaw = {};
+  try {
+    parsedRaw = typeof sourceRow.rawAnalyticsJson === 'string' ? JSON.parse(sourceRow.rawAnalyticsJson) : (sourceRow.rawAnalyticsJson || {});
+  } catch {}
+
+  const txns = (bestStmt.transactions || []).map(t => ({
+    date: String(t.date || '').includes('T') ? String(t.date).split('T')[0] : String(t.date || ''),
+    type: String(t.type || 'DEBIT').toUpperCase(),
+    amount: String(t.amount ?? '0'),
+    balance: t.balance === null || t.balance === undefined ? '—' : String(t.balance),
+    narration: t.narration || 'Bank Transaction',
+  }));
+
+  return {
+    session: {
+      leadId: String(sourceRow.applicationId || candidateIds[0] || ''),
+      trackingId: sourceRow.trackingId || '',
+      referenceId: sourceRow.referenceId || '',
+      redirectionUrl: '',
+      customerEmail: emailLower || '',
+      phoneNumber: phoneDigits || '',
+      emailSent: false,
+      source: 'main_aa',
+      createdAt: sourceRow.createdAt || null,
+    },
+    statementData: {
+      status: 'READY',
+      accountId: bestStmt.id,
+      accountNumber: bestStmt.maskedAccountNumber || 'Verified Account',
+      bankName: bestStmt.bankName || 'Bank Account',
+      balance: bestStmt.balance === null || bestStmt.balance === undefined ? '0.00' : String(bestStmt.balance),
+      currency: 'INR',
+      transactionCount: txns.length,
+      sessionId: sourceRow.trackingId || bestStmt.id,
+      transactions: txns,
+      analytics: {
+        status: 'COMPLETED',
+        creditScore: parsedRaw.creditScore || parsedRaw.analytics?.creditScore,
+        risk: sourceRow.riskScore || parsedRaw.riskScore || parsedRaw.risk,
+        cashFlow: parsedRaw.cashFlowSummary || parsedRaw.cashFlow,
+      },
+    },
+  };
 }
 
 const phoneCooldowns = new Map();
@@ -312,8 +438,33 @@ router.post('/consents', initiateConsentHandler);
 router.get('/lead-session/:leadId', asyncHandler(async (req, res) => {
   await ensureUatSessionTable();
   const leadId = String(req.params.leadId || '').trim();
-  if (!leadId) return success(res, { session: null });
-  const rows = await query(`
+  if (!leadId) return success(res, { session: null, statementData: null });
+
+  const lead = await leadModel.findById(leadId).catch(() => null);
+  const candidateIds = Array.from(new Set([
+    leadId,
+    lead?.id ? String(lead.id).trim() : '',
+    lead?.rawId ? String(lead.rawId).trim() : '',
+  ])).filter(Boolean);
+  const phoneDigits = normalizeTenDigitPhone(lead?.phone || lead?.mobile);
+  const emailLower = String(lead?.email || lead?.personalEmail || '').trim().toLowerCase();
+
+  const whereParts = [];
+  const params = [];
+  if (candidateIds.length) {
+    whereParts.push(`lead_id IN (${candidateIds.map(() => '?').join(', ')})`);
+    params.push(...candidateIds);
+  }
+  if (phoneDigits) {
+    whereParts.push("RIGHT(REPLACE(REPLACE(REPLACE(COALESCE(phone_number, ''), ' ', ''), '-', ''), '+', ''), 10) = ?");
+    params.push(phoneDigits);
+  }
+  if (emailLower) {
+    whereParts.push("LOWER(TRIM(COALESCE(customer_email, ''))) = ?");
+    params.push(emailLower);
+  }
+
+  const rows = whereParts.length ? await query(`
     SELECT
       lead_id AS leadId,
       tracking_id AS trackingId,
@@ -322,13 +473,44 @@ router.get('/lead-session/:leadId', asyncHandler(async (req, res) => {
       customer_email AS customerEmail,
       phone_number AS phoneNumber,
       email_sent AS emailSent,
+      statement_json AS statementJson,
       created_at AS createdAt
     FROM lead_account_aggregator_uat_sessions
-    WHERE lead_id = ?
-    ORDER BY id DESC
+    WHERE ${whereParts.join(' OR ')}
+    ORDER BY
+      CASE
+        WHEN statement_json IS NOT NULL AND statement_json != '' THEN 2
+        WHEN reference_id IS NOT NULL AND reference_id != '' THEN 1
+        ELSE 0
+      END DESC,
+      (lead_id = ?) DESC,
+      id DESC
     LIMIT 1
-  `, [leadId]);
-  return success(res, { session: rows[0] || null });
+  `, [...params, leadId]) : [];
+
+  const uatRow = rows[0] || null;
+  let statementData = uatRow ? parseSavedStatement(uatRow.statementJson) : null;
+  let session = uatRow ? {
+    leadId: uatRow.leadId,
+    trackingId: uatRow.trackingId,
+    referenceId: uatRow.referenceId,
+    redirectionUrl: uatRow.redirectionUrl,
+    customerEmail: uatRow.customerEmail,
+    phoneNumber: uatRow.phoneNumber,
+    emailSent: uatRow.emailSent,
+    source: 'uat',
+    createdAt: uatRow.createdAt,
+  } : null;
+
+  if (!statementData) {
+    const fallback = await findFallbackAnalyticsStatement({ candidateIds, phoneDigits, emailLower });
+    if (fallback?.statementData) {
+      statementData = fallback.statementData;
+      if (!session) session = fallback.session;
+    }
+  }
+
+  return success(res, { session, statementData });
 }));
 
 router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
@@ -447,7 +629,9 @@ router.post('/lead-consent-and-email', asyncHandler(async (req, res) => {
 }));
 
 router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
+  await ensureUatSessionTable();
   const ids = consentIds(req.body);
+  const leadId = req.body?.leadId ? String(req.body.leadId).trim() : '';
   const now = new Date();
   const past = new Date();
   past.setDate(past.getDate() - 30);
@@ -519,7 +703,7 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
 
   const consumer = analyticsResponse.data?.analytics?.consumer || analyticsResponse.data?.consumer || analyticsResponse.data;
 
-  return success(res, {
+  const statementPayload = {
     status: 'READY',
     accountId,
     accountNumber: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || accountId),
@@ -545,7 +729,29 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
       risk: consumer?.risk || analyticsResponse.data?.risk,
       cashFlow: consumer?.cashFlow || analyticsResponse.data?.cashFlow,
     },
-  });
+  };
+
+  try {
+    const serialized = JSON.stringify(statementPayload);
+    const updateRes = await query(
+      `UPDATE lead_account_aggregator_uat_sessions
+       SET statement_json = ?,
+           reference_id = COALESCE(NULLIF(reference_id, ''), ?)
+       WHERE tracking_id = ?`,
+      [serialized, ids.referenceId, ids.trackingId]
+    );
+    if ((!updateRes || updateRes.affectedRows === 0) && leadId) {
+      await query(
+        `INSERT INTO lead_account_aggregator_uat_sessions (lead_id, tracking_id, reference_id, statement_json)
+         VALUES (?, ?, ?, ?)`,
+        [leadId, ids.trackingId, ids.referenceId, serialized]
+      );
+    }
+  } catch (saveErr) {
+    console.error('[New AA Save Statement Error]', saveErr.message);
+  }
+
+  return success(res, statementPayload);
 }));
 router.post('/accounts', fetchAccountHandler);
 router.post('/sessions', sessionsHandler);
