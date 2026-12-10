@@ -172,7 +172,7 @@ export function Layout() {
   const isDhamaUser = user?.email?.toLowerCase() === "durgeshdhama@waqtfinance.com" || user?.email?.toLowerCase().includes("durgeshdhama") || user?.name?.toLowerCase().includes("dhama") || user?.name?.toLowerCase().includes("durgesh");
   const isBhartiUser = user?.email?.toLowerCase() === "bhartigautam@waqtfinance.com" || user?.email?.toLowerCase().includes("bhartigautam") || user?.name?.toLowerCase().includes("bharti") || user?.name?.toLowerCase().includes("gautam");
   const isKajalUser = user?.name === "Kajal" || user?.email?.toLowerCase().includes("kajal");
-  const isAbhijeetUser = user?.email?.toLowerCase() === "abhijeet@waqtfinance.com" || user?.email?.toLowerCase().includes("abhijeet") || user?.name?.toLowerCase().includes("abhijeet");
+  const isAbhijeetUser = user?.email?.toLowerCase() === "abhijeet@waqtmoney.in" || user?.email?.toLowerCase().includes("abhijeet") || user?.name?.toLowerCase().includes("abhijeet");
 
   if (role === "product-admin") {
     return <Suspense fallback={<PageLoading />}><ProductAdminLayout /></Suspense>;

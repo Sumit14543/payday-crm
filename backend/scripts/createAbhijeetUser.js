@@ -8,7 +8,7 @@ async function createAbhijeetUser() {
   try {
     await connectDatabase();
 
-    const email = 'abhijeet@waqtfinance.com';
+    const email = 'abhijeet@waqtmoney.in';
     const name = 'Abhijeet';
     const role = 'collection';
     const password = process.env.USER_PASSWORD || process.argv[2];
