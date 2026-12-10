@@ -44,6 +44,29 @@ function normalizeTenDigitPhone(value) {
   return digits.length >= 10 ? digits.slice(-10) : '';
 }
 
+function pickField(object, ...names) {
+  if (!object || typeof object !== 'object') return undefined;
+  for (const name of names) {
+    const key = Object.keys(object).find(k => k.toLowerCase() === name.toLowerCase());
+    if (key !== undefined && object[key] !== null && object[key] !== undefined && object[key] !== '') {
+      return object[key];
+    }
+  }
+  return undefined;
+}
+
+function extractTransactionBalance(item) {
+  const val = pickField(item, 'currentBalance', 'transactionalBalance', 'balance', 'runningBalance', 'closingBalance', 'availableBalance');
+  return val !== undefined ? String(val) : '—';
+}
+
+function extractSummaryBalance(summary, mappedTxns = []) {
+  const val = pickField(summary, 'currentBalance', 'availableBalance', 'closingBalance', 'balance');
+  if (val !== undefined) return String(val);
+  const firstTxnBal = mappedTxns.find(t => t?.balance && t.balance !== '—')?.balance;
+  return firstTxnBal !== undefined ? String(firstTxnBal) : '0.00';
+}
+
 function parseSavedStatement(rawJson) {
   if (!rawJson) return null;
   try {
@@ -381,7 +404,7 @@ const statementHandler = asyncHandler(async (req, res) => {
         date: d,
         type: String(item?.type || item?.transactionType || 'DEBIT').toUpperCase(),
         amount: String(item?.amount ?? item?.txnAmount ?? '0'),
-        balance: String(item?.currentBalance ?? item?.balance ?? '—'),
+        balance: extractTransactionBalance(item),
         narration: item?.narration || item?.description || item?.remark || item?.mode || 'Bank Transaction',
       };
     }),
@@ -501,6 +524,13 @@ router.get('/lead-session/:leadId', asyncHandler(async (req, res) => {
     source: 'uat',
     createdAt: uatRow.createdAt,
   } : null;
+
+  if (statementData && session?.trackingId && session?.referenceId) {
+    const hasAnyRowBalance = statementData.transactions.some(t => t?.balance && t.balance !== '—');
+    if (Number(statementData.balance || 0) === 0 && !hasAnyRowBalance && statementData.transactions.length > 0) {
+      statementData = null;
+    }
+  }
 
   if (!statementData) {
     const fallback = await findFallbackAnalyticsStatement({ candidateIds, phoneDigits, emailLower });
@@ -767,7 +797,7 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
       date: d,
       type: String(item?.type || item?.transactionType || 'DEBIT').toUpperCase(),
       amount: String(item?.amount ?? item?.txnAmount ?? '0'),
-      balance: String(item?.currentBalance ?? item?.transactionalBalance ?? item?.balance ?? '—'),
+      balance: extractTransactionBalance(item),
       narration: item?.narration || item?.description || item?.remark || item?.mode || 'Bank Transaction',
     };
   });
@@ -780,7 +810,7 @@ router.post('/auto-fetch-lead-data', asyncHandler(async (req, res) => {
     accountId: foundAcc?.accountId || accountId,
     accountNumber: mask(data?.maskedAccNumber || data?.accountNumber || foundAcc?.accountNumber || primaryAcc?.accountNumber || accountId),
     bankName: data?.bankName || foundAcc?.bankName || foundAcc?.fipName || primaryAcc?.fipName || primaryAcc?.fipId || 'Bank Account',
-    balance: String(summary.currentBalance ?? summary.balance ?? summary.CurrentBalance ?? '0.00'),
+    balance: extractSummaryBalance(summary, mappedTxns),
     currency: summary.currency || 'INR',
     transactionCount: mappedTxns.length,
     sessionId: sessionId || ids.trackingId,
