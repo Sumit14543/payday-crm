@@ -56,8 +56,11 @@ type Props = {
 
 export function ReportWorkspaceView(props: Props) {
   const { reportType, title, selectedPeriod, statusFilter, priorityFilter, searchQuery } = props;
-  const showStatus = ["lead-report", "loan-report", "reloan-report", "collection-report", "outstanding-report", "recovery-report"].includes(reportType);
+  const showStatus = ["lead-report", "loan-report", "reloan-report", "collection-report", "outstanding-report", "recovery-report", "cibil-report"].includes(reportType);
   const showPriority = ["lead-report", "application-report", "dpd-bucket-report"].includes(reportType);
+  const statusOptions = reportType === "cibil-report"
+    ? [{ label: "All Statuses", value: "all" }, ...["Paid Off", "Settled", "Overdue", "Active"].map(value => ({ label: value, value }))]
+    : [{ label: "All Statuses", value: "all" }, ...["New", "Contacted", "Paid", "Settled", "Overdue", "PTP", "Broken PTP"].map(value => ({ label: value, value }))];
   const disabled = props.isLoading || Boolean(props.apiError);
   return <div className="reports-workspace" aria-busy={props.isLoading}>
     <div className="reports-breadcrumb print:hidden"><button type="button" onClick={props.onBack}><ArrowLeft size={14} aria-hidden="true" /> All reports</button><span aria-hidden="true">/</span><span>{title}</span></div>
@@ -81,7 +84,7 @@ export function ReportWorkspaceView(props: Props) {
       <div className="reports-filter-controls">
         <label className="reports-search"><span>Search records</span><div><Search size={16} aria-hidden="true" /><input aria-label="Search report records" type="search" value={searchQuery} onChange={event => props.onSearchChange(event.target.value)} placeholder="Search details..." /></div></label>
         <div className="reports-filter-field"><span>Period</span><NiceSelect ariaLabel="Select period" value={selectedPeriod} onValueChange={props.onPeriodChange} options={reportPeriodOptions} /></div>
-        {showStatus && <div className="reports-filter-field"><span>Status</span><NiceSelect ariaLabel="Filter status" value={statusFilter} onValueChange={props.onStatusChange} options={[{ label: "All Statuses", value: "all" }, ...["New", "Contacted", "Paid", "Overdue", "PTP", "Broken PTP"].map(value => ({ label: value, value }))]} /></div>}
+        {showStatus && <div className="reports-filter-field"><span>Status</span><NiceSelect ariaLabel="Filter status" value={statusFilter} onValueChange={props.onStatusChange} options={statusOptions} /></div>}
         {showPriority && <div className="reports-filter-field"><span>Priority</span><NiceSelect ariaLabel="Filter priority" value={priorityFilter} onValueChange={props.onPriorityChange} options={[{ label: "All Priorities", value: "all" }, ...["High", "Medium", "Low"].map(value => ({ label: value, value }))]} /></div>}
       </div>
       <div className="reports-filter-summary" aria-label="Active report filters"><Filter size={14} aria-hidden="true" /><span><strong>Showing:</strong> {reportPeriodOptions.find(option => option.value === selectedPeriod)?.label || selectedPeriod}{showStatus && statusFilter !== "all" ? ` · ${statusFilter}` : ""}{showPriority && priorityFilter !== "all" ? ` · ${priorityFilter} priority` : ""}{searchQuery.trim() ? ` · Search: ${searchQuery.trim()}` : ""}</span></div>

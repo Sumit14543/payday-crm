@@ -237,13 +237,26 @@ async function loadCollectionRows() {
         loan_id, 
         SUM(amount) AS totalPaid, 
         SUM(CASE WHEN DATE(COALESCE(received_at, created_at)) = CURDATE() THEN amount ELSE 0 END) AS todayPaid,
-        MAX(COALESCE(received_at, payment_date, created_at)) AS lastPaymentDate
+        MAX(COALESCE(received_at, payment_date, created_at)) AS lastPaymentDate,
+        MAX(CASE
+          WHEN LOWER(TRIM(status)) = 'settled'
+            OR (
+              (
+                LOWER(COALESCE(metadata, '')) LIKE '%one-time settlement%'
+                OR LOWER(COALESCE(metadata, '')) LIKE '%ots%'
+                OR LOWER(COALESCE(metadata, '')) LIKE '%settled under%'
+                OR LOWER(COALESCE(metadata, '')) LIKE '%settlement%'
+              )
+              AND LOWER(COALESCE(metadata, '')) NOT LIKE '%marked as paid off%'
+            )
+          THEN 1 ELSE 0
+        END) AS isSettledRepayment
       FROM loan_repayments
       WHERE LOWER(TRIM(status)) IN ('received', 'success', 'paid', 'settled', 'completed', 'approved')
       GROUP BY loan_id
     `).catch(() =>
       referenceModel.all(`
-        SELECT loan_id, SUM(amount) AS totalPaid, MAX(payment_date) AS lastPaymentDate
+        SELECT loan_id, SUM(amount) AS totalPaid, MAX(payment_date) AS lastPaymentDate, 0 AS isSettledRepayment
         FROM loan_repayments
         WHERE status = 'Success'
         GROUP BY loan_id
@@ -524,9 +537,15 @@ async function loadCollectionRows() {
     const daysOverdue = calculateDaysOverdue(dueDate, balance);
     const lastPaymentDate = rep?.lastPaymentDate || cc.last_payment_date || null;
 
+    const isSettledLoan =
+      String(loan?.status || '').trim().toLowerCase() === 'settled' ||
+      String(loan?.payment_status || '').trim().toLowerCase() === 'settled' ||
+      String(cc.status || '').trim().toLowerCase() === 'settled' ||
+      (balance <= 0 && Number(rep?.isSettledRepayment || 0) === 1);
+
     let emiStatus = loan?.payment_status || cc.status || 'Pending';
     if (balance <= 0) {
-      emiStatus = 'Paid';
+      emiStatus = isSettledLoan ? 'Settled' : 'Paid';
     } else {
       const loanDueDate = loan?.due_date || cc.original_due_date;
       const loanDaysOverdue = calculateDaysOverdue(loanDueDate, balance);
@@ -592,6 +611,13 @@ async function loadCollectionRows() {
 
     const lastLoginVal = customer?.last_login_at || cc.last_login_at || la?.last_login_at || null;
 
+    const caseStatus = (isSettledLoan && balance <= 0 && String(cc.status || '').trim().toLowerCase() !== 'closed')
+      ? 'Settled'
+      : cc.status;
+    const closureStatus = balance <= 0
+      ? (isSettledLoan ? 'Settled' : 'Paid Off')
+      : (daysOverdue > 0 ? 'Overdue' : 'Active');
+
     return {
       id: cc.id,
       loanId: cc.loanId,
@@ -602,7 +628,9 @@ async function loadCollectionRows() {
       daysOverdue,
       dueDate,
       lastPaymentDate,
-      status: cc.status,
+      status: caseStatus,
+      closureStatus,
+      isSettled: Boolean(balance <= 0 && isSettledLoan),
       assignedTo: cc.assignedTo,
       memberCode: (la?.source_lead_id ? String(la.source_lead_id).trim() : '') || cc.customerId || '',
       borrowerName: (la?.full_name ? String(la.full_name).trim() : '') || cc.customer || '',

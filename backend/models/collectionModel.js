@@ -103,7 +103,7 @@ async function getSummary(options = {}) {
           SUM(COALESCE(loan.amount_paid, 0)) AS caseCollected
         FROM collection_cases cc
         LEFT JOIN loans loan ON loan.id = cc.loan_id
-        WHERE cc.status NOT IN ('Closed', 'Paid Off')
+        WHERE cc.status NOT IN ('Closed', 'Paid Off', 'Settled')
       `),
       query(`
         SELECT COALESCE(SUM(amount_paid), 0) AS grandTotalCollected FROM loans
@@ -125,7 +125,7 @@ async function getSummary(options = {}) {
         SELECT COUNT(DISTINCT f.id) AS pendingFollowups
         FROM collection_followups f
         JOIN collection_cases cc ON cc.id = f.case_id
-        WHERE f.status = 'open' AND f.due_at <= NOW() AND cc.status NOT IN ('Closed', 'Paid Off')
+        WHERE f.status = 'open' AND f.due_at <= NOW() AND cc.status NOT IN ('Closed', 'Paid Off', 'Settled')
       `),
       query(`
         SELECT
@@ -133,7 +133,7 @@ async function getSummary(options = {}) {
           COUNT(DISTINCT CASE WHEN p.status = 'active' AND p.ptp_date < CURDATE() THEN p.id END) AS brokenPtps
         FROM collection_ptps p
         JOIN collection_cases cc ON cc.id = p.case_id
-        WHERE cc.status NOT IN ('Closed', 'Paid Off')
+        WHERE cc.status NOT IN ('Closed', 'Paid Off', 'Settled')
       `),
     ]);
 
@@ -512,7 +512,7 @@ async function syncOverdueLoans(options = {}) {
         cc.original_due_date
       FROM collection_cases cc
       LEFT JOIN loans loan ON loan.id = cc.loan_id
-      WHERE loan.id IS NULL AND cc.status NOT IN ('Closed', 'Paid Off')
+      WHERE loan.id IS NULL AND cc.status NOT IN ('Closed', 'Paid Off', 'Settled')
     `);
 
     if (missingLoans && missingLoans.length > 0) {
@@ -560,7 +560,7 @@ async function syncOverdueLoans(options = {}) {
         loan.status, 
         loan.payment_status
       FROM loans loan
-      WHERE loan.status NOT IN ('Closed', 'Paid Off')
+      WHERE loan.status NOT IN ('Closed', 'Paid Off', 'Settled')
     `);
 
     if (!activeLoans || !activeLoans.length) {
@@ -766,12 +766,13 @@ async function syncOverdueLoans(options = {}) {
 
     // Rule 1: If totalPaid covers Base Repayment (or loan is already marked Paid Off/Closed), it is FULLY PAID OFF with 0 balance!
     const isFullRepayPaid = Boolean(totalRepayable > 0 && totalPaid >= (totalRepayable - 100)); // 100 Rs settlement/rounding tolerance
-    const isAlreadyPaidOff = (loan.status === 'Paid Off' || loan.status === 'Closed' || loan.payment_status === 'Paid' || Number(loan.balance || 0) <= 0 || isFullRepayPaid);
+    const isSettledLoan = (loan.status === 'Settled' || loan.payment_status === 'Settled');
+    const isAlreadyPaidOff = (loan.status === 'Paid Off' || loan.status === 'Closed' || loan.status === 'Settled' || loan.payment_status === 'Paid' || loan.payment_status === 'Settled' || Number(loan.balance || 0) <= 0 || isFullRepayPaid);
 
     if (isAlreadyPaidOff) {
       upToDateBalance = 0;
-      loanStatus = loan.status === 'Closed' ? 'Closed' : 'Paid Off';
-      paymentStatus = 'Paid';
+      loanStatus = loan.status === 'Closed' ? 'Closed' : (loan.status === 'Settled' ? 'Settled' : 'Paid Off');
+      paymentStatus = isSettledLoan ? 'Settled' : 'Paid';
     } else if (today <= dueDate) {
       // Active loan before or on due date with partial/no payment
       upToDateBalance = Math.max(0, Math.round(totalRepayable - totalPaid));
@@ -804,7 +805,7 @@ async function syncOverdueLoans(options = {}) {
       SET total_due = ?,
           days_overdue = ?,
           last_payment_date = COALESCE(last_payment_date, ?),
-          status = CASE WHEN ? <= 0 THEN 'Paid Off' ELSE ? END
+          status = CASE WHEN ? <= 0 THEN CASE WHEN status = 'Settled' OR ? = 1 THEN 'Settled' ELSE 'Paid Off' END ELSE ? END
       WHERE loan_id = ?
          OR TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(loan_id), ' ', ''), '-', ''), '_', '')) = TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(?), ' ', ''), '-', ''), '_', ''))
     `, [
@@ -812,6 +813,7 @@ async function syncOverdueLoans(options = {}) {
       maxDaysOverdue,
       lastPaymentDate,
       upToDateBalance,
+      isSettledLoan ? 1 : 0,
       loanStatus === 'Overdue' ? 'Overdue' : 'Active',
       loanId,
       loanId

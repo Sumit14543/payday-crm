@@ -452,16 +452,41 @@ async function createRepayment(context, payload = {}) {
 async function refreshLoanAfterRepayment(context, options = {}) {
   const loanId = context.loan.id;
   const closeFully = Boolean(options && options.closeFully);
-  const [totals] = await query(`
-    SELECT
-      COALESCE(SUM(amount), 0) AS totalPaid,
-      COALESCE(SUM(principal_component), 0) AS principalPaid,
-      COALESCE(SUM(interest_component), 0) AS interestPaid
-    FROM loan_repayments
-    WHERE loan_id = ? AND status IN ('received', 'settled')
-  `, [loanId]);
+  const [[totals], [latestRepayment]] = await Promise.all([
+    query(`
+      SELECT
+        COALESCE(SUM(amount), 0) AS totalPaid,
+        COALESCE(SUM(principal_component), 0) AS principalPaid,
+        COALESCE(SUM(interest_component), 0) AS interestPaid
+      FROM loan_repayments
+      WHERE loan_id = ? AND status IN ('received', 'settled')
+    `, [loanId]),
+    query(
+      'SELECT status, metadata FROM loan_repayments WHERE loan_id = ? ORDER BY id DESC LIMIT 1',
+      [loanId]
+    ).catch(() => []),
+  ]);
 
-  const totalPaid = Number(totals.totalPaid || 0);
+  const totalPaid = Number(totals?.totalPaid || 0);
+  const latestRepStatus = String(latestRepayment?.status || '').trim().toLowerCase();
+  const latestNotes = (() => {
+    try {
+      const meta = typeof latestRepayment?.metadata === 'string'
+        ? JSON.parse(latestRepayment.metadata || '{}')
+        : (latestRepayment?.metadata || {});
+      return String(meta?.notes || meta?.note || '').toLowerCase();
+    } catch {
+      return String(latestRepayment?.metadata || '').toLowerCase();
+    }
+  })();
+  const isExplicitPaidOff = latestNotes.includes('marked as paid off');
+  const isSettlementNote = !isExplicitPaidOff && (
+    latestNotes.includes('one-time settlement') ||
+    /\bots\b/.test(latestNotes) ||
+    latestNotes.includes('settled under') ||
+    latestNotes.includes('settlement') ||
+    /\bsettled\b/.test(latestNotes)
+  );
   const totalAmount = Number(context.loan.totalAmount || 0);
   const principal = Number(context.loan.principal || 0);
   const interestRate = Number(context.loan.interestRate || 1.0);
@@ -481,9 +506,16 @@ async function refreshLoanAfterRepayment(context, options = {}) {
 
   const effectiveTotalDue = totalAmount + accruedPenalty;
   const balance = closeFully ? 0 : Math.max(0, Math.round(effectiveTotalDue - totalPaid));
+  const isSettled = Boolean((closeFully || balance <= 0) && (
+    options?.settlementMode === 'settlement' ||
+    options?.isSettlement === true ||
+    latestRepStatus === 'settled' ||
+    isSettlementNote
+  ));
   const isOverdue = Boolean(dueDateStr) && dueDateStr < todayStr && balance > 0;
-  const paymentStatus = (closeFully || balance <= 0) ? 'Paid' : totalPaid > 0 ? 'Partial' : isOverdue ? 'Overdue' : 'Pending';
+  const paymentStatus = (closeFully || balance <= 0) ? (isSettled ? 'Settled' : 'Paid') : totalPaid > 0 ? 'Partial' : isOverdue ? 'Overdue' : 'Pending';
   const loanStatus = (closeFully || balance <= 0) ? 'Paid Off' : isOverdue ? 'Overdue' : 'Active';
+  const caseClosedStatus = isSettled ? 'Settled' : 'Paid Off';
   const scheduleStatus = (closeFully || balance <= 0)
     ? 'paid'
     : totalPaid > 0
@@ -531,10 +563,10 @@ async function refreshLoanAfterRepayment(context, options = {}) {
     UPDATE collection_cases
     SET total_due = ?,
         last_payment_date = CURRENT_DATE,
-        status = CASE WHEN ? <= 0 THEN 'Paid Off' ELSE ? END
+        status = CASE WHEN ? <= 0 THEN ? ELSE ? END
     WHERE loan_id = ?
        OR TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(loan_id), ' ', ''), '-', ''), '_', '')) = TRIM(LEADING 'LN' FROM REPLACE(REPLACE(REPLACE(UPPER(?), ' ', ''), '-', ''), '_', ''))
-  `, [balance, balance, isOverdue ? 'Overdue' : 'Active', loanId, loanId]);
+  `, [balance, balance, caseClosedStatus, isOverdue ? 'Overdue' : 'Active', loanId, loanId]);
 
 
   // Dynamically require and run syncOverdueLoans to update overdue interest / DPD balance in real-time

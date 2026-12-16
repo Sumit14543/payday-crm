@@ -178,6 +178,8 @@ type CollectionReportRow = {
   principal?: number;
   baseRepayment?: number;
   status?: string;
+  closureStatus?: string;
+  isSettled?: boolean;
   customer?: string;
   lastLoginAt?: string | null;
   lastLogin?: string | null;
@@ -517,6 +519,19 @@ const formatCibilStateCode = (address?: string | null, pincode?: string | null) 
   return "09";
 };
 
+const resolveCibilAccountStatus = (row: CollectionReportRow): string => {
+  const outstanding = Math.max(0, Math.round(Number(row.outstanding !== undefined ? row.outstanding : row.totalDue || 0)));
+  const amountPaid = Number(row.amountPaid || 0);
+  const dpd = Math.max(0, Math.round(Number(row.daysOverdue || 0)));
+  const rawStatus = String(row.closureStatus || row.status || "").trim().toLowerCase();
+  const rawEmiStatus = String(row.emiStatus || "").trim().toLowerCase();
+  if (outstanding <= 0 && amountPaid > 0) {
+    return (row.isSettled || rawStatus === "settled" || rawEmiStatus === "settled") ? "Settled" : "Paid Off";
+  }
+  if (outstanding <= 0) return "Closed";
+  return dpd > 0 || rawStatus === "overdue" ? "Overdue" : "Active";
+};
+
 const exportCibilCsv = (collectionsData: CollectionReportRow[], filename = "cibil-bureau-report") => {
   const headerSegmentRow = [
     "Name Segment PN", "", "",
@@ -524,7 +539,7 @@ const exportCibilCsv = (collectionsData: CollectionReportRow[], filename = "cibi
     "Telephone Segment PT", "", "", "", "", "",
     "Email Contact Segment EC", "",
     "Address Segment PA", "", "", "", "", "", "",
-    "Account Segment AM", "", "", "", "", "", "", ""
+    "Account Segment AM", "", "", "", "", "", "", "", ""
   ];
 
   const headerColumnRow = [
@@ -533,7 +548,7 @@ const exportCibilCsv = (collectionsData: CollectionReportRow[], filename = "cibi
     "Telephone No Mobile", "Telephone No Residence", "Telephone No Office", "Extension Office", "Telephone No Other", "Extension Other",
     "Email ID 1", "Email ID 2",
     "Address Line 1", "State Code 1", "PIN Code 1", "Address Category 1", "Address Line 2", "State Code 2", "PIN Code 2",
-    "Curr New Account No", "Date Opened Disbursed", "Date of Last Payment", "Date Closed", "High Credit Sanctioned Amt", "Current Balance", "Amt Overdue", "No of Days Past Due"
+    "Curr New Account No", "Date Opened Disbursed", "Date of Last Payment", "Date Closed", "High Credit Sanctioned Amt", "Current Balance", "Amt Overdue", "No of Days Past Due", "Account Status"
   ];
 
   const dataRows = collectionsData.map((item) => {
@@ -582,7 +597,8 @@ const exportCibilCsv = (collectionsData: CollectionReportRow[], filename = "cibi
       String(highCredit),
       String(outstanding),
       String(overdueAmt),
-      String(dpd)
+      String(dpd),
+      resolveCibilAccountStatus(item)
     ];
   });
 
@@ -1978,7 +1994,9 @@ function SingleReportView({
     }
 
     let finalCollections = pCollections;
-    if (statusFilter !== "all" && (reportType === "loan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report")) {
+    if (statusFilter !== "all" && reportType === "cibil-report") {
+      finalCollections = finalCollections.filter(c => resolveCibilAccountStatus(c).toLowerCase() === statusFilter.toLowerCase());
+    } else if (statusFilter !== "all" && (reportType === "loan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report")) {
       finalCollections = finalCollections.filter(c => String(c.emiStatus || "").toLowerCase() === statusFilter.toLowerCase());
     }
     if (priorityFilter !== "all" && reportType === "dpd-bucket-report") {
@@ -2166,7 +2184,7 @@ function SingleReportView({
           "Telephone No Mobile", "Telephone No Residence", "Telephone No Office", "Extension Office", "Telephone No Other", "Extension Other",
           "Email ID 1", "Email ID 2",
           "Address Line 1", "State Code 1", "PIN Code 1", "Address Category 1", "Address Line 2", "State Code 2", "PIN Code 2",
-          "Curr New Account No", "Date Opened Disbursed", "Date of Last Payment", "Date Closed", "High Credit Sanctioned Amt", "Current Balance", "Amt Overdue", "No of Days Past Due"
+          "Curr New Account No", "Date Opened Disbursed", "Date of Last Payment", "Date Closed", "High Credit Sanctioned Amt", "Current Balance", "Amt Overdue", "No of Days Past Due", "Account Status"
         ];
         break;
       case "lead-report":
@@ -2204,7 +2222,7 @@ function SingleReportView({
         break;
       case "disbursement-report":
         title = "Disbursement Report";
-        headers = ["Customer", "Loan ID", "Sanction Amount", "Disbursed Amount", "Repayment Due", "Disbursed On", "Due Date"];
+        headers = ["Customer", "Phone", "Loan ID", "Sanction Amount", "Disbursed Amount", "Repayment Due", "Disbursed On", "Due Date"];
         break;
       case "collection-report":
         title = "Collection Report";
@@ -2390,6 +2408,7 @@ function SingleReportView({
       case "disbursement-report":
         rawData = periodTransfers.map(row => ({
           customer: row.customer || row.customerName || row.borrowerName || "Customer",
+          phone: (row as any).phone || (row as any).mobile || (row as any).customerPhone || (row as any).mobileNumber || "-",
           loanId: row.id || row.loanId,
           sanctionAmount: formatCurrency(row.principal || row.sanctionAmount || row.loanAmount || row.disbursedAmount || row.disbursementAmount || 0),
           disbursed: formatCurrency(row.disbursedAmount || row.disbursementAmount || row.principal || row.amount || 0),
@@ -2583,6 +2602,7 @@ function SingleReportView({
             currentBalance: String(outstanding),
             amtOverdue: String(overdueAmt),
             dpd: String(dpd),
+            accountStatus: resolveCibilAccountStatus(row),
           };
         });
         break;
@@ -2604,8 +2624,8 @@ function SingleReportView({
       );
     }
 
-    if (statusFilter !== "all" && (reportType === "lead-report" || reportType === "loan-report" || reportType === "reloan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report")) {
-      filteredData = filteredData.filter((item: any) => String(item.status || item.emiStatus || "").toLowerCase() === statusFilter.toLowerCase());
+    if (statusFilter !== "all" && (reportType === "lead-report" || reportType === "loan-report" || reportType === "reloan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report" || reportType === "cibil-report")) {
+      filteredData = filteredData.filter((item: any) => String(item.status || item.emiStatus || item.accountStatus || "").toLowerCase() === statusFilter.toLowerCase());
     }
 
     if (priorityFilter !== "all" && (reportType === "lead-report" || reportType === "application-report" || reportType === "dpd-bucket-report")) {
@@ -2625,7 +2645,11 @@ function SingleReportView({
         const d = new Date(c.disbursementDate || c.dueDate || 0);
         return Number.isNaN(d.getTime()) || (d >= start && d <= end);
       });
-      exportCibilCsv(periodCollections.length ? periodCollections : collections, "cibil-bureau-report");
+      const baseList = periodCollections.length ? periodCollections : collections;
+      const filteredExport = statusFilter !== "all"
+        ? baseList.filter(c => resolveCibilAccountStatus(c).toLowerCase() === statusFilter.toLowerCase())
+        : baseList;
+      exportCibilCsv(filteredExport, "cibil-bureau-report");
       return;
     }
     const formattedRows = reportDetails.rows.map((row) =>
@@ -2855,20 +2879,29 @@ function SingleReportView({
           ]}
         />
 
-        {(reportType === "lead-report" || reportType === "loan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report" || reportType === "reloan-report") && (
+        {(reportType === "lead-report" || reportType === "loan-report" || reportType === "collection-report" || reportType === "outstanding-report" || reportType === "recovery-report" || reportType === "reloan-report" || reportType === "cibil-report") && (
           <NiceSelect
             ariaLabel="Filter status"
             value={statusFilter}
             onValueChange={setStatusFilter}
-            options={[
-              { label: "All Statuses", value: "all" },
-              { label: "New", value: "New" },
-              { label: "Contacted", value: "Contacted" },
-              { label: "Paid", value: "Paid" },
-              { label: "Overdue", value: "Overdue" },
-              { label: "PTP", value: "PTP" },
-              { label: "Broken PTP", value: "Broken PTP" },
-            ]}
+            options={reportType === "cibil-report"
+              ? [
+                  { label: "All Statuses", value: "all" },
+                  { label: "Paid Off", value: "Paid Off" },
+                  { label: "Settled", value: "Settled" },
+                  { label: "Overdue", value: "Overdue" },
+                  { label: "Active", value: "Active" },
+                ]
+              : [
+                  { label: "All Statuses", value: "all" },
+                  { label: "New", value: "New" },
+                  { label: "Contacted", value: "Contacted" },
+                  { label: "Paid", value: "Paid" },
+                  { label: "Settled", value: "Settled" },
+                  { label: "Overdue", value: "Overdue" },
+                  { label: "PTP", value: "PTP" },
+                  { label: "Broken PTP", value: "Broken PTP" },
+                ]}
           />
         )}
 
