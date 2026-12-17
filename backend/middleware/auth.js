@@ -7,7 +7,7 @@ const VALID_ROLES = new Set(['telecaller', 'credit-manager', 'accountant', 'coll
 const sessions = require('../services/authSessions');
 const AUTH_TOKEN_SECRET = process.env.AUTH_TOKEN_SECRET || (process.env.NODE_ENV === 'production' ? '' : crypto.randomBytes(48).toString('hex'));
 if (!process.env.AUTH_TOKEN_SECRET && process.env.NODE_ENV !== 'production') process.env.AUTH_TOKEN_SECRET = AUTH_TOKEN_SECRET;
-const TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 10 * 60 * 60 * 1000;
 const PASSWORD_ITERATIONS = 120000;
 function getAuthConfigError() {
   return AUTH_TOKEN_SECRET.length < 32 || /change.?me|dev-secret/i.test(AUTH_TOKEN_SECRET) ? 'A strong AUTH_TOKEN_SECRET is required.' : '';

@@ -1,6 +1,5 @@
 const { tenantForAdmin, booleanInput } = require('../utils/adminScope');
 const crypto = require('crypto');
-const fs = require('fs');
 const { queryMaster, getTenantPool } = require('../config/db');
 const { config } = require('../config/env');
 const { provisionTenant } = require('../services/tenantProvisionerService');
@@ -10,17 +9,10 @@ const auditModel = require('../models/auditModel');
 const geocodingService = require('../services/geocodingService');
 
 function logDebug(message, err = null) {
-  const logPath = require('path').join(process.cwd(), 'superadmin_debug.log');
-  const timestamp = new Date().toISOString();
-  const errMsg = err ? `\nError: ${err.message}\nStack: ${err.stack}` : '';
-  try {
-    fs.appendFileSync(logPath, `[${timestamp}] ${message}${errMsg}\n`);
-  } catch (e) {
-    console.error("Failed to write to superadmin_debug.log", e);
+  if (err) {
+    console.error(`[Superadmin] ${message}:`, err.message);
   }
 }
-
-logDebug("Superadmin controller initialized.");
 
 const PASSWORD_ITERATIONS = 120000;
 
