@@ -7004,8 +7004,8 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
               </div>
             )}
 
-            {/* CRIF Account Aggregator Card - Restricted to Credit Manager, Product Admin & Superadmin */}
-            {(isCreditManagerRole || isProductAdminRole || isSuperadminRole) && (() => {
+            {/* Legacy CRIF Account Aggregator Card - Shown only for leads with existing legacy AA session/analytics */}
+            {(isCreditManagerRole || isProductAdminRole || isSuperadminRole) && !isAaLoading && Boolean(activeAnalytics || aaSession) && (() => {
               const isAaActive = Boolean(activeAnalytics) || ["COMPLETED", "ACTIVE", "APPROVED", "SUCCESS"].includes(String(aaSession?.status || "").toUpperCase());
               const aaTrackingId = aaSession?.trackingId || aaAnalytics?.trackingId || "";
 
