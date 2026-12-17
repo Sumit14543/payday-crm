@@ -151,21 +151,29 @@ export const PublicEmandateCheckout: React.FC = () => {
       return;
     }
 
-    // 2. Launch Cashfree SDK checkout with subsSessionId
+    // 2. Launch Cashfree SDK checkout with subsSessionId (Subscriptions v3 uses subscriptionsCheckout)
     const isSDKReady = await ensureCashfreeSDKLoaded();
     if (activeSessionId && isSDKReady && window.Cashfree) {
       try {
         const cashfreeMode = (gatewayEnv || "PROD") === "PROD" ? "production" : "sandbox";
         const cashfree = window.Cashfree({ mode: cashfreeMode });
 
-        if (subscriptionSession) {
-          cashfree.checkout({
+        let checkoutResult: any = null;
+        if (subscriptionSession && typeof cashfree.subscriptionsCheckout === "function") {
+          checkoutResult = await cashfree.subscriptionsCheckout({
             subsSessionId: activeSessionId,
+            redirectTarget: "_self",
           });
         } else {
-          cashfree.checkout({
+          checkoutResult = await cashfree.checkout({
             paymentSessionId: activeSessionId,
           });
+        }
+
+        if (checkoutResult?.error) {
+          setMethodNotice(checkoutResult.error.message || "Unable to open Cashfree eMandate checkout. Please retry.");
+          setIsProcessing(false);
+          return;
         }
 
         setTimeout(() => {
@@ -174,11 +182,18 @@ export const PublicEmandateCheckout: React.FC = () => {
         return;
       } catch (err: any) {
         console.warn("Cashfree checkout SDK notice:", err);
+        setMethodNotice(err?.message || "Unable to open Cashfree eMandate checkout. Please retry.");
+        setIsProcessing(false);
+        return;
       }
     }
 
     setIsProcessing(false);
-    alert("Unable to start Cashfree Gateway. Please refresh the page or click 'Check eMandate Status' to retry.");
+    setMethodNotice(
+      !isSDKReady
+        ? "Unable to load Cashfree payment script. Please refresh the page and check your internet connection."
+        : "Unable to start Cashfree Gateway session. Please refresh the page and retry."
+    );
   };
 
   const formatCurrency = (amount: number) => {

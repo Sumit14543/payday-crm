@@ -509,7 +509,8 @@ async function getPublicCashfreeDetails(req, res) {
   }
 
   // If we don't have an active subscription session ID yet, generate a new subscription session
-  if (currentStatus !== 'ACTIVE' && !subscriptionSessionId) {
+  // Do not overwrite an already ACTIVE or BANK_APPROVAL_PENDING mandate with a replacement subscription.
+  if (!['ACTIVE', 'BANK_APPROVAL_PENDING'].includes(currentStatus) && !subscriptionSessionId) {
     try {
       const requestHost = `${req.protocol}://${req.get('host')}`;
       const baseUrl = process.env.PUBLIC_APP_URL || requestHost || 'https://payday.waqtmoney.com';
