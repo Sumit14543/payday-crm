@@ -66,14 +66,29 @@ export function useSmartPolling(load: (signal: AbortSignal) => Promise<void>, op
       if (document.visibilityState !== "hidden") void runRefresh(false);
     };
 
-    run();
     if (!autoRefresh || intervalMs <= 0) {
+      let triggeredInitial = false;
+      const runInitial = () => {
+        if (triggeredInitial || document.visibilityState === "hidden") return;
+        triggeredInitial = true;
+        document.removeEventListener("visibilitychange", runInitial);
+        void runRefresh(false);
+      };
+
+      runInitial();
+      if (!triggeredInitial) {
+        document.addEventListener("visibilitychange", runInitial);
+      }
+
       return () => {
+        document.removeEventListener("visibilitychange", runInitial);
         pendingRef.current?.controller.abort();
         pendingRef.current = null;
         if (mountedRef.current) setIsRefreshing(false);
       };
     }
+
+    run();
 
     const timer = window.setInterval(run, intervalMs);
     document.addEventListener("visibilitychange", run);

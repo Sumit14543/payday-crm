@@ -2132,6 +2132,27 @@ export function LoanCollection() {
     );
   };
 
+  const renderLoadErrorBanner = () =>
+    error ? (
+      <div
+        role="alert"
+        className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+      >
+        <div className="flex items-center gap-2.5 font-semibold">
+          <AlertCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          <span>{error}</span>
+        </div>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={isRefreshing}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-60 dark:border-red-800 dark:bg-red-950 dark:text-red-200 dark:hover:bg-red-900"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? "animate-spin" : ""}`} /> Retry
+        </button>
+      </div>
+    ) : null;
+
   const renderCustomerListQueue = () => (
     <div className="space-y-6">
       {/* DPD BUCKET FILTER PILLS & SEARCH / SORT CONTROLS BAR */}
@@ -2264,7 +2285,6 @@ export function LoanCollection() {
             )}
           </div>
         </div>
-        {error && <div className="m-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
         <div className="divide-y divide-slate-100 bg-slate-50/40 dark:divide-slate-800 dark:bg-slate-950/20">
           {visibleCollections.length ? (
             visibleCollections.map((item, index) => {
@@ -2798,6 +2818,8 @@ if (isLogPaymentPage) {
             </div>
           )}
         </div>
+
+        {renderLoadErrorBanner()}
 
         {/* LOG PAYMENT SEARCH BAR */}
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3 dark:border-slate-800 dark:bg-slate-900">
@@ -3421,6 +3443,8 @@ if (isLogPaymentPage) {
             </button>
           </div>
         </div>
+
+        {renderLoadErrorBanner()}
 
         {selectedReportCase ? (
           <div className="space-y-6">
@@ -4094,6 +4118,8 @@ if (isLogPaymentPage) {
           </div>
         </div>
       </div>
+
+      {renderLoadErrorBanner()}
 
       {/* Top 4 Performance Overview Cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
