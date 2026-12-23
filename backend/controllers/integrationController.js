@@ -13,6 +13,7 @@ const sourceStatusWebhookService = require('../services/sourceStatusWebhookServi
 const { notFound, success } = require('../utils/http');
 
 const SUCCESS_REPAYMENT_STATUSES = new Set(['captured', 'paid', 'received', 'settled', 'success', 'successful']);
+const WAQT_FAMILY = new Set(['waqtmoney', 'waqtfinance', 'website']);
 
 function rejectionCooldownResponse(rejection) {
   return {
@@ -374,7 +375,10 @@ async function postRepayment(req, res) {
     }
 
     const leadSourceSystem = String(context.lead.sourceSystem || '').toLowerCase();
-    if (leadSourceSystem && payload.sourceSystem && leadSourceSystem !== payload.sourceSystem && !context.lead.isReloan) {
+    const isSameSourceFamily =
+      leadSourceSystem === payload.sourceSystem ||
+      (WAQT_FAMILY.has(leadSourceSystem) && WAQT_FAMILY.has(payload.sourceSystem));
+    if (leadSourceSystem && payload.sourceSystem && !isSameSourceFamily && !context.lead.isReloan) {
       repaymentPublicError('Repayment source does not match the loan.', 403);
     }
     if (!leadSourceSystem && payload.sourceSystem && context.lead?.rawId) {

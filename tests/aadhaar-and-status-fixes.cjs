@@ -325,3 +325,75 @@ test('getSourceLeadStatus accepts aadhaar and findSourceTracking avoids correlat
     (err) => err.statusCode === 400 && err.message.includes('aadhaar'),
   );
 });
+
+test('integrationController.postRepayment accepts waqtmoney repayments for website-sourced Waqt loans and blocks cross-brand sources', async () => {
+  const createdRepayments = [];
+  let leadSourceSystem = 'website';
+
+  const controller = load('backend/controllers/integrationController.js', {
+    fs,
+    '../utils/http': http,
+    '../utils/financialInput': { moneyInput: Number },
+    '../models/aadhaarReportModel': { saveFromPayload: async () => null },
+    '../models/activityModel': { createForLead: async () => {} },
+    '../models/integrationLogModel': { create: async () => {} },
+    '../models/leadConsentModel': {},
+    '../models/leadModel': {},
+    '../models/leadStatusModel': { createForLead: async () => {} },
+    '../models/customerModel': {},
+    '../config/uploads': { resolveUploadPath: () => '' },
+    '../services/sourceStatusWebhookService': { dispatchRepaymentEvent: async () => {} },
+    '../models/repaymentModel': {
+      findLoanContext: async () => ({
+        loan: { id: 'LNWQTMN07037', customerId: 'CUS7037', totalAmount: 31920, amountPaid: 0, balance: 31920 },
+        lead: { id: 'WAQT-FN-PD-007037', rawId: '7037', sourceSystem: leadSourceSystem, status: 'Converted' },
+      }),
+      findByReference: async () => null,
+      createRepayment: async (_ctx, payload) => {
+        const record = { id: 1, ...payload };
+        createdRepayments.push(record);
+        return record;
+      },
+      refreshLoanAfterRepayment: async () => ({ balance: 0, loanStatus: 'Paid Off', paymentStatus: 'Paid', totalPaid: 31920 }),
+      repaymentSummaryByLead: async () => ({ loanId: 'LNWQTMN07037', balance: 0, status: 'Paid Off' }),
+    },
+  });
+
+  const res = response();
+  await controller.postRepayment({
+    body: {
+      sourceSystem: 'waqtmoney',
+      loanId: 'LNWQTMN07037',
+      amount: 31920,
+      reference: '7341486724',
+      status: 'success',
+      method: 'UPI',
+    },
+    integration: { sourceSystem: 'waqtmoney' },
+    ip: '127.0.0.1',
+    originalUrl: '/api/integrations/repayments',
+    get: () => 'test-agent',
+  }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(createdRepayments.length, 1);
+  assert.equal(createdRepayments[0].reference, '7341486724');
+
+  leadSourceSystem = 'geetpay';
+  await assert.rejects(
+    controller.postRepayment({
+      body: {
+        sourceSystem: 'waqtmoney',
+        loanId: 'LNWQTMN07037',
+        amount: 31920,
+        reference: '7341486724',
+        status: 'success',
+      },
+      integration: { sourceSystem: 'waqtmoney' },
+      ip: '127.0.0.1',
+      originalUrl: '/api/integrations/repayments',
+      get: () => 'test-agent',
+    }, response()),
+    (err) => err.statusCode === 403 && err.message.includes('Repayment source does not match'),
+  );
+});

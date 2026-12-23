@@ -144,21 +144,34 @@ async function findLoanContext({ loanId, sourceSystem, sourceLeadId, sourceAppli
 
   if (!clauses.length) return null;
 
+  const isWaqtSource = ['waqtmoney', 'waqtfinance', 'website'].includes(normalizedSourceSystem);
   const sourceSystemFilter = normalizedSourceSystem
-    ? `AND (
-        la.source_system = ?
-        OR la.source_system IS NULL
-        OR la.source_system = ''
-        OR la.is_reloan = 1
-        OR EXISTS (
-          SELECT 1 FROM loan_applications la_prev
-          WHERE (la_prev.pan_number = la.pan_number OR la_prev.mobile = la.mobile)
-            AND la_prev.source_system = ?
-        )
-      )`
+    ? (isWaqtSource
+      ? `AND (
+          la.source_system IN ('waqtmoney', 'waqtfinance', 'website')
+          OR la.source_system IS NULL
+          OR la.source_system = ''
+          OR la.is_reloan = 1
+          OR EXISTS (
+            SELECT 1 FROM loan_applications la_prev
+            WHERE (la_prev.pan_number = la.pan_number OR la_prev.mobile = la.mobile)
+              AND la_prev.source_system IN ('waqtmoney', 'waqtfinance', 'website')
+          )
+        )`
+      : `AND (
+          la.source_system = ?
+          OR la.source_system IS NULL
+          OR la.source_system = ''
+          OR la.is_reloan = 1
+          OR EXISTS (
+            SELECT 1 FROM loan_applications la_prev
+            WHERE (la_prev.pan_number = la.pan_number OR la_prev.mobile = la.mobile)
+              AND la_prev.source_system = ?
+          )
+        )`)
     : '';
 
-  const queryParams = normalizedSourceSystem
+  const queryParams = normalizedSourceSystem && !isWaqtSource
     ? [...params, normalizedSourceSystem, normalizedSourceSystem]
     : params;
 
