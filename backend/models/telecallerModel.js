@@ -650,8 +650,10 @@ function leadMatchesFilters(lead, filters, { includeTab = true } = {}) {
 
   let matchesAssigned = true;
   if (filters.telecallerUser || filters.telecallerEmail) {
+    const telecallerEmailLower = String(filters.telecallerEmail || '').trim().toLowerCase();
     const isSupportUser = String(filters.telecallerUser || '').toLowerCase().includes('support') ||
-                          String(filters.telecallerEmail || '').toLowerCase().includes('support');
+                          telecallerEmailLower.includes('support') ||
+                          telecallerEmailLower === 'shivani@waqtfinance.com';
     if (!isSupportUser) {
       const telecallerIdentity = { name: filters.telecallerUser, email: filters.telecallerEmail };
       const isAssignedToMe = isLeadAssignedToTelecaller(assigned, telecallerIdentity);

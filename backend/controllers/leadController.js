@@ -8,7 +8,7 @@ const authkeyWhatsAppService = require('../services/authkeyWhatsAppService');
 const { notFound, requireFields, success } = require('../utils/http');
 
 function isSupportUser(user) {
-  return ['support@waqtmoney.in', 'support@waqtfinance.com'].includes(String(user?.email || '').toLowerCase());
+  return ['support@waqtmoney.in', 'support@waqtfinance.com', 'shivani@waqtfinance.com'].includes(String(user?.email || '').trim().toLowerCase());
 }
 function verifyLeadAssignedToTelecaller(req, lead) { assertLeadAccess(req.user, lead); }
 

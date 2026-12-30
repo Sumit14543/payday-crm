@@ -1,4 +1,4 @@
-const SUPPORT_EMAILS = new Set(['support@waqtmoney.in', 'support@waqtfinance.com']);
+const SUPPORT_EMAILS = new Set(['support@waqtmoney.in', 'support@waqtfinance.com', 'shivani@waqtfinance.com']);
 function matchesTelecallerUser(value, user) {
   const candidate = String(value || '').trim().toLowerCase();
   if (!candidate || ['unassigned', 'intake queue', 'intake', 'none', 'null', 'undefined', 'telecaller', 'crm user', 'credit manager', 'credit-manager', 'accountant'].includes(candidate) || candidate.includes('shruti')) {

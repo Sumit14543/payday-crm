@@ -115,7 +115,8 @@ function isSupportUser(user) {
   if (!user) return false;
   const email = String(user.email || '').toLowerCase();
   const name = String(user.name || '').toLowerCase();
-  return email.startsWith('support@') || email.includes('support') || name.includes('support') ||
+  return email === 'shivani@waqtfinance.com' ||
+         email.startsWith('support@') || email.includes('support') || name.includes('support') ||
          email.startsWith('test.') || email.includes('test');
 }
 

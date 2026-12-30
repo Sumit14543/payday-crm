@@ -350,7 +350,7 @@ async function findAll(filters = {}) {
     const userEmail = String(filters.telecallerEmail || '').trim().toLowerCase();
     const userPrefix = userEmail.includes('@') ? userEmail.split('@')[0].trim() : '';
 
-    const isSupportUser = userName.includes('support') || userEmail.includes('support');
+    const isSupportUser = userName.includes('support') || userEmail.includes('support') || userEmail === 'shivani@waqtfinance.com';
 
     if (!isSupportUser) {
       const matchColumn = (columnSql, excludedSql) => `(

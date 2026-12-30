@@ -176,6 +176,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (role === "superadmin" || nextUser.role === "superadmin") {
         localStorage.setItem("paydayops.auth.superadmin", JSON.stringify(sessionPayload));
       }
+      if (nextUser.role === "telecaller") {
+        sessionStorage.setItem("waqt.topPerformer.showOnLogin", "1");
+      } else {
+        sessionStorage.removeItem("waqt.topPerformer.showOnLogin");
+      }
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionPayload));
       window.dispatchEvent(new Event("paydayops:session-changed"));
       setUser(nextUser);
@@ -198,6 +203,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (nextUser.role === 'superadmin') {
         localStorage.setItem("paydayops.auth.superadmin", JSON.stringify(sessionPayload));
+      }
+      if (nextUser.role === "telecaller") {
+        sessionStorage.setItem("waqt.topPerformer.showOnLogin", "1");
+      } else {
+        sessionStorage.removeItem("waqt.topPerformer.showOnLogin");
       }
       localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionPayload));
       window.dispatchEvent(new Event("paydayops:session-changed"));

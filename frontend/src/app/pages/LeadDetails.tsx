@@ -1722,7 +1722,7 @@ function LeadDetailsContent({ leadId }: { leadId?: string }) {
     if (!user) return false;
     const email = String(user.email || "").toLowerCase();
     const name = String(user.name || "").toLowerCase();
-    return email.startsWith("support@") || email.includes("support") || name.includes("support");
+    return email === "shivani@waqtfinance.com" || email.startsWith("support@") || email.includes("support") || name.includes("support");
   }, [user]);
 
   const isLeadAssignedToTelecaller = useCallback((assignedTo?: string, currentUser?: { name?: string; email?: string } | null) => {

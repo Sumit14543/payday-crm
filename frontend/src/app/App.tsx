@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { ToastContainer } from 'react-toastify';
 import { PageLoading } from './components/PageLoading';
+import { TopPerformerCelebration } from './components/TopPerformerCelebration';
 import { AuthProvider } from './lib/auth';
 import { ThemeProvider, useTheme } from './lib/theme';
 import { router } from './routes';
@@ -15,6 +16,7 @@ function AppShell() {
       <Suspense fallback={<PageLoading />}>
         <RouterProvider router={router} />
       </Suspense>
+      <TopPerformerCelebration />
       <ToastContainer
         autoClose={3500}
         closeOnClick
