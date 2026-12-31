@@ -1,10 +1,11 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Banknote, BarChart3, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, FileText, Link as LinkIcon, ReceiptText, RefreshCw, Search, ShieldCheck, WalletCards, X } from "lucide-react";
+import { AlertCircle, Banknote, BarChart3, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Copy, Download, FileText, Link as LinkIcon, ReceiptText, RefreshCw, Search, ShieldCheck, WalletCards, X } from "lucide-react";
 import { AppTooltip } from "../components/ui/app-tooltip";
 import { NiceSelect } from "../components/ui/nice-select";
 import { EmptyState, MetricCard } from "../components/crm/DashboardPrimitives";
 import { PageLoading } from "../components/PageLoading";
 import { apiGet, apiPost } from "../lib/api";
+import { exportToExcel, exportWorkbookToExcel } from "../lib/excelExport";
 import { useSmartPolling } from "../lib/useSmartPolling";
 import { accountingDateOnly } from "../lib/accountingDateOnly";
 
@@ -612,6 +613,125 @@ export function AccountantPanel() {
     }
   };
 
+  const handleExportAccountantExcel = () => {
+    const queueHeaders = [
+      "Customer Name",
+      "Application ID",
+      "Loan ID",
+      "Agreement Number",
+      "E-Sign Date",
+      "PAN",
+      "Phone",
+      "Bank Name",
+      "Account Number",
+      "IFSC Code",
+      "Principal Amount",
+      "Processing Fee",
+      "GST Amount",
+      "Net Disbursement Amount",
+      "Repayment Amount",
+      "Tenure Days",
+      "Due Date",
+      "Status",
+    ];
+    const queueRows = leads.map((item) => [
+      item.customerName || "",
+      item.id || "",
+      item.loanId || "",
+      item.agreementNumber || "",
+      item.esignDate ? formatDate(item.esignDate) : "",
+      item.panNumber || "",
+      item.phone || "",
+      item.bankName || "",
+      item.accountNumber || "",
+      item.ifscCode || "",
+      Number(item.loanAmount || 0),
+      Number(item.processingFee || 0),
+      Number(item.gstAmount || 0),
+      Number(item.disbursementAmount || 0),
+      Number(item.repaymentAmount || 0),
+      Number(item.tenureDays || 0),
+      item.dueDate ? formatDate(item.dueDate) : "",
+      item.status || "",
+    ]);
+
+    const recentHeaders = [
+      "Customer Name",
+      "Application ID",
+      "Loan ID",
+      "Agreement Number",
+      "UTR / Transaction Ref",
+      "Transfer Type",
+      "Disbursed Date",
+      "Due Date",
+      "Principal Amount",
+      "Net Disbursement Amount",
+      "Repayment Amount",
+      "Amount Paid",
+      "Outstanding Balance",
+      "Status",
+    ];
+    const recentRows = recentTransfers.map((item: any) => [
+      item.customerName || "",
+      item.applicationId || item.leadId || "",
+      item.loanId || "",
+      item.agreementNumber || "",
+      item.transactionId || item.reference || "",
+      item.transferType || "",
+      item.disbursedAt || item.paidAt ? formatDate(item.disbursedAt || item.paidAt) : "",
+      item.dueDate ? formatDate(item.dueDate) : "",
+      Number(item.principal || item.loanAmount || 0),
+      Number(item.amount || item.disbursementAmount || 0),
+      Number(item.repaymentAmount || item.totalAmount || 0),
+      Number(item.amountPaid || 0),
+      Number(item.balance || 0),
+      item.status || "",
+    ]);
+
+    const interestLabel = reportOptions.find((opt) => opt.key === interestReportType)?.label || "Interest Report";
+    const interestHeaders = selectedInterestColumns.map((col) => col.label);
+    const interestRows = selectedInterestRows.map((row) =>
+      selectedInterestColumns.map((col) => {
+        const raw = row[col.key];
+        if (col.type === "currency" || col.type === "percent") {
+          const num = Number(raw);
+          return Number.isFinite(num) ? num : "";
+        }
+        return raw ?? "";
+      }),
+    );
+
+    void exportWorkbookToExcel(
+      `accountant-panel-${new Date().toISOString().slice(0, 10)}`,
+      [
+        { name: "Transfer Queue", headers: queueHeaders, rows: queueRows },
+        { name: "Recent Disbursals", headers: recentHeaders, rows: recentRows },
+        { name: interestLabel, headers: interestHeaders, rows: interestRows },
+      ],
+    );
+  };
+
+  const handleExportInterestReportExcel = () => {
+    const interestLabel = reportOptions.find((opt) => opt.key === interestReportType)?.label || "Interest Report";
+    const headers = selectedInterestColumns.map((col) => col.label);
+    const rows = selectedInterestRows.map((row) =>
+      selectedInterestColumns.map((col) => {
+        const raw = row[col.key];
+        if (col.type === "currency" || col.type === "percent") {
+          const num = Number(raw);
+          return Number.isFinite(num) ? num : "";
+        }
+        return raw ?? "";
+      }),
+    );
+    void exportToExcel(
+      `accountant-${interestReportType}-${interestFrom || "all"}-to-${interestTo || "all"}`,
+      interestLabel,
+      headers,
+      rows,
+    );
+  };
+
   if (isLoading && !lastUpdatedAt) {
     return <PageLoading label="Loading Accountant Panel workspace..." />;
   }
@@ -626,6 +746,16 @@ export function AccountantPanel() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-slate-500">Last updated {formatUpdatedTime(lastUpdatedAt)}</span>
+          <AppTooltip label="Export Transfer Queue, Recent Disbursals & Interest Report as editable Excel (.xlsx)">
+            <button
+              type="button"
+              onClick={handleExportAccountantExcel}
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-4 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100 cursor-pointer"
+            >
+              <Download className="h-4 w-4" />
+              Export Excel
+            </button>
+          </AppTooltip>
           <AppTooltip label="Refresh payment queue now">
             <button
               type="button"
@@ -733,7 +863,7 @@ export function AccountantPanel() {
               </div>
               <p className="mt-1 text-sm text-slate-500">Accrued, receivable, realized, booked, received, month-wise, and day-wise interest.</p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-[160px_160px_260px]">
+            <div className="grid gap-3 sm:grid-cols-[160px_160px_260px_auto]">
               <input
                 type="date"
                 value={interestFrom}
@@ -754,6 +884,14 @@ export function AccountantPanel() {
                 onValueChange={(value) => setInterestReportType(value as InterestReportKey)}
                 options={reportOptions.map((option) => ({ label: option.label, value: option.key }))}
               />
+              <button
+                type="button"
+                onClick={handleExportInterestReportExcel}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 text-sm font-semibold text-emerald-700 transition hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="h-4 w-4" />
+                Export Excel
+              </button>
             </div>
           </div>
         </div>

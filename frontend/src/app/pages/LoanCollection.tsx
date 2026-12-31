@@ -61,6 +61,7 @@ import { EmptyState, MetricCard } from "../components/crm/DashboardPrimitives";
 import { CollectionDocuments } from "../components/crm/CollectionDocuments";
 import { PageLoading } from "../components/PageLoading";
 import { apiGet, apiPatch, apiPost, apiPostRead, apiPostForm, resolveBackendUploadUrl, openSecureDocument } from "../lib/api";
+import { exportToExcel } from "../lib/excelExport";
 import { useSmartPolling } from "../lib/useSmartPolling";
 
 type CollectionCase = {
@@ -1754,16 +1755,12 @@ export function LoanCollection() {
       item.subtitle || "",
       item.details || item.notes || "",
     ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `borrower-activity-log-${loanId}-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    void exportToExcel(
+      `borrower-activity-log-${loanId}-${new Date().toISOString().slice(0, 10)}`,
+      "Borrower Log",
+      headers,
+      rows,
+    );
   };
 
   const resolveCollectionState = (item: Partial<CollectionCase> | { state?: string; address?: string; city?: string; pincode?: string }) => {
@@ -1956,16 +1953,12 @@ export function LoanCollection() {
       rowCounter++;
     });
 
-    const csvContent = "\uFEFF" + [headers, ...rows]
-      .map((row) => row.map((cell) => `"${String(cell || "").replace(/"/g, '""')}"`).join(","))
-      .join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `collection-panel-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    void exportToExcel(
+      `collection-panel-${new Date().toISOString().slice(0, 10)}`,
+      "Collection Panel",
+      headers,
+      rows,
+    );
   };
 
   const renderTodayPaymentsModal = () => {
@@ -2093,21 +2086,17 @@ export function LoanCollection() {
                     (p as any).lastLoginAt ? formatDateTime((p as any).lastLoginAt) : "-",
                   ];
                 });
-                const csvContent = "\uFEFF" + [header, ...rows]
-                  .map((row) => row.map((cell) => `"${String(cell || "").replace(/"/g, '""')}"`).join(","))
-                  .join("\n");
-                const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `payments_log_${todayPaymentsFilter}_${new Date().toISOString().slice(0, 10)}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
+                void exportToExcel(
+                  `payments_log_${todayPaymentsFilter}_${new Date().toISOString().slice(0, 10)}`,
+                  "Payments Log",
+                  header,
+                  rows,
+                );
               }}
               className="px-4 py-2 rounded-lg border border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-700 text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              Export Payments CSV
+              Export Payments Excel
             </button>
             <button
               type="button"
@@ -3416,21 +3405,17 @@ if (isLogPaymentPage) {
                   rowCounter++;
                 });
 
-                const csvContent = "\uFEFF" + [header, ...csvRows]
-                  .map((row) => row.map((cell) => `"${String(cell || "").replace(/"/g, '""')}"`).join(","))
-                  .join("\n");
-                const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `collections_reports_${reportDuesFilter}_${new Date().toISOString().slice(0, 10)}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
+                void exportToExcel(
+                  `collections_reports_${reportDuesFilter}_${new Date().toISOString().slice(0, 10)}`,
+                  "Collection Reports",
+                  header,
+                  csvRows,
+                );
               }}
               className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5 text-blue-500" />
-              Export
+              <Download className="h-3.5 w-3.5 text-emerald-600" />
+              Export Excel
             </button>
 
             <button
